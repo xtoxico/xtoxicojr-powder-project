@@ -66,14 +66,18 @@ if [ "$DO_UNINSTALL" -eq 1 ]; then
     exit 0
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="${BASH_SOURCE[0]:-}"
+SCRIPT_DIR=""
+if [ -n "$SCRIPT_PATH" ] && [ -f "$SCRIPT_PATH" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+fi
 SRC_DIR=""
 TMP_DL=""
 
 # 1. Buscar binarios locales (junto al script o en builds/linux/)
-if [ -f "$SCRIPT_DIR/xtoxicojr-powder.x86_64" ]; then
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/xtoxicojr-powder.x86_64" ]; then
     SRC_DIR="$SCRIPT_DIR"
-elif [ -f "$SCRIPT_DIR/../builds/linux/xtoxicojr-powder.x86_64" ]; then
+elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../builds/linux/xtoxicojr-powder.x86_64" ]; then
     SRC_DIR="$(cd "$SCRIPT_DIR/../builds/linux" && pwd)"
 fi
 
@@ -120,7 +124,7 @@ chmod +x "$INSTALL_DIR/xtoxicojr-powder.x86_64"
 ICON_SRC=""
 if [ -f "$SRC_DIR/icon.svg" ]; then
     ICON_SRC="$SRC_DIR/icon.svg"
-elif [ -f "$SCRIPT_DIR/../icon.svg" ]; then
+elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../icon.svg" ]; then
     ICON_SRC="$SCRIPT_DIR/../icon.svg"
 fi
 if [ -n "$ICON_SRC" ]; then
@@ -131,15 +135,19 @@ fi
 TEAM_LOGO_SRC=""
 if [ -f "$SRC_DIR/team_logo.png" ]; then
     TEAM_LOGO_SRC="$SRC_DIR/team_logo.png"
-elif [ -f "$SCRIPT_DIR/../assets/team_logo.png" ]; then
+elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../assets/team_logo.png" ]; then
     TEAM_LOGO_SRC="$SCRIPT_DIR/../assets/team_logo.png"
 fi
 if [ -n "$TEAM_LOGO_SRC" ]; then
     cp -f "$TEAM_LOGO_SRC" "$INSTALL_DIR/team_logo.png"
 fi
 
-# Copiar script de desinstalación local
-cp -f "${BASH_SOURCE[0]}" "$INSTALL_DIR/install_linux.sh" 2>/dev/null || true
+# Copiar script de desinstalación local (funciona también cuando se ejecuta vía curl | bash)
+if [ -n "$SCRIPT_PATH" ] && [ -f "$SCRIPT_PATH" ]; then
+    cp -f "$SCRIPT_PATH" "$INSTALL_DIR/install_linux.sh" 2>/dev/null || true
+elif [ -f "$SRC_DIR/install.sh" ]; then
+    cp -f "$SRC_DIR/install.sh" "$INSTALL_DIR/install_linux.sh" 2>/dev/null || true
+fi
 chmod +x "$INSTALL_DIR/install_linux.sh" 2>/dev/null || true
 
 # Enlace simbólico en ~/.local/bin
