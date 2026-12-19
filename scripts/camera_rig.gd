@@ -8,7 +8,7 @@ extends Node3D
 @export var default_pitch: float = -0.52
 @export var default_distance: float = 52.0
 @export var min_distance: float = 16.0
-@export var max_distance: float = 95.0
+@export var max_distance: float = 150.0
 @export var mouse_sensitivity: float = 0.0065
 @export var key_orbit_speed: float = 1.6
 
@@ -29,7 +29,20 @@ func _ready() -> void:
 			_target = world.get_world_center()
 		if world.has_signal("explosion_happened"):
 			world.explosion_happened.connect(_on_explosion_happened)
+		if world.has_signal("world_resized"):
+			world.world_resized.connect(_on_world_resized)
 	reset_camera()
+
+
+func _on_world_resized(_sx: int, _sy: int, _sz: int) -> void:
+	var world: Node = get_node_or_null(world_path)
+	if world != null:
+		if world.has_method("get_world_center"):
+			_target = world.get_world_center()
+		if world.has_method("get_recommended_camera_distance"):
+			default_distance = world.get_recommended_camera_distance()
+			_distance = default_distance
+		_apply_transform()
 
 
 func _on_explosion_happened(intensity: float) -> void:

@@ -59,6 +59,9 @@ class CreationsHandler(BaseHTTPRequestHandler):
                         "updated_at": data.get("updated_at", ""),
                         "timestamp": int(data.get("timestamp", int(p.stat().st_mtime))),
                         "voxel_count": int(data.get("voxel_count", 0)),
+                        "size_x": int(data.get("size_x", 32)),
+                        "size_y": int(data.get("size_y", 32)),
+                        "size_z": int(data.get("size_z", 32)),
                     })
                 except Exception:
                     continue

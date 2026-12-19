@@ -2,7 +2,7 @@ class_name SaveManager
 extends Object
 
 ## Gestión de creaciones guardadas (Nuevo, Guardar, Cargar, Borrar) con compresión RLE.
-## Soporta guardado local (user://creations/) y serialización JSON para la galería compartida en servidor.
+## Soporta tamaños de mapa variables, aux_data (Clonador/Bombas/Imanes) y temperaturas (°C).
 
 const SAVE_DIR: String = "user://creations"
 
@@ -36,6 +36,11 @@ const TEMPLATES: Array[Dictionary] = [
 		"id": "detonator",
 		"name": "Circuito Detonador",
 		"description": "Cable de metal hasta un búnker de TNT: toca el extremo con Chispa.",
+	},
+	{
+		"id": "grav_mag_lab",
+		"name": "Gravedad e Imanes",
+		"description": "Elevador de gravedad con arena + imán aéreo con polvo de hierro.",
 	},
 	{
 		"id": "ice_garden",
@@ -104,6 +109,44 @@ static func decode_rle(rle: Array, expected_size: int) -> PackedByteArray:
 	return arr
 
 
+static func encode_temp_rle(temps: PackedFloat32Array) -> Array:
+	# Cuantizamos a múltiplos de 5°C para mantener los archivos ultra compactos
+	var rle: Array = []
+	var n: int = temps.size()
+	if n == 0:
+		return rle
+	var current: int = int(round(temps[0] / 5.0)) * 5
+	var run: int = 1
+	for i in range(1, n):
+		var val: int = int(round(temps[i] / 5.0)) * 5
+		if val == current:
+			run += 1
+		else:
+			rle.append([current, run])
+			current = val
+			run = 1
+	rle.append([current, run])
+	return rle
+
+
+static func decode_temp_rle(rle: Array, expected_size: int) -> PackedFloat32Array:
+	var arr := PackedFloat32Array()
+	arr.resize(expected_size)
+	arr.fill(Elements.AMBIENT_TEMP)
+	var pos: int = 0
+	for pair in rle:
+		if not (pair is Array) or pair.size() < 2:
+			continue
+		var val: float = float(pair[0])
+		var count: int = int(pair[1])
+		for _k in range(count):
+			if pos >= expected_size:
+				return arr
+			arr[pos] = val
+			pos += 1
+	return arr
+
+
 static func build_payload(display_name: String, world: VoxelWorld) -> Dictionary:
 	var clean_name: String = display_name.strip_edges()
 	if clean_name.is_empty():
@@ -117,7 +160,7 @@ static func build_payload(display_name: String, world: VoxelWorld) -> Dictionary
 
 	var now_str: String = Time.get_datetime_string_from_system(false, true)
 	return {
-		"version": 2,
+		"version": 3,
 		"id": file_id,
 		"name": clean_name,
 		"updated_at": now_str,
@@ -128,6 +171,7 @@ static func build_payload(display_name: String, world: VoxelWorld) -> Dictionary
 		"voxel_count": voxel_count,
 		"rle": encode_rle(world.grid),
 		"aux_rle": encode_rle(world.aux_data),
+		"temp_rle": encode_temp_rle(world.temp),
 	}
 
 
@@ -138,11 +182,15 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 	var total: int = sx * sy * sz
 	var rle: Array = data.get("rle", [])
 	var aux_rle: Array = data.get("aux_rle", [])
+	var temp_rle: Array = data.get("temp_rle", [])
+
 	var grid: PackedByteArray = decode_rle(rle, total)
 	var aux: PackedByteArray = decode_rle(aux_rle, total) if not aux_rle.is_empty() else PackedByteArray()
 	if aux.size() != total:
 		aux.resize(total)
 		aux.fill(0)
+
+	var temps: PackedFloat32Array = decode_temp_rle(temp_rle, total) if not temp_rle.is_empty() else PackedFloat32Array()
 
 	return {
 		"ok": true,
@@ -153,6 +201,7 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 		"size_z": sz,
 		"grid": grid,
 		"aux": aux,
+		"temp": temps,
 	}
 
 
@@ -224,6 +273,7 @@ static func list_creations() -> Array[Dictionary]:
 						"updated_at": str(d.get("updated_at", "")),
 						"timestamp": int(d.get("timestamp", 0)),
 						"voxel_count": int(d.get("voxel_count", 0)),
+						"size_label": "%d×%d×%d" % [int(d.get("size_x", 32)), int(d.get("size_y", 32)), int(d.get("size_z", 32))],
 						"source": "local",
 					})
 		fname = dir.get_next()

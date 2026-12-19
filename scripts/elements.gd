@@ -1,7 +1,7 @@
 class_name Elements
 extends Object
 
-## Definición de todos los elementos de "xtoxicojr powder project" (v0.3).
+## Definición de todos los elementos de "xtoxicojr powder project" (v0.4 Pro Lab).
 
 const EMPTY: int = 0
 const SAND: int = 1
@@ -23,6 +23,11 @@ const SPARK: int = 16
 const OIL: int = 17
 const GUNPOWDER: int = 18
 const NITROGEN: int = 19
+const GPUMP: int = 20
+const MAGNET: int = 21
+const IRON_DUST: int = 22
+
+const AMBIENT_TEMP: float = 22.0
 
 enum Category {
 	EMPTY,
@@ -45,6 +50,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.05,
 	},
 	SAND: {
 		"name": "Arena",
@@ -57,6 +65,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.14,
 	},
 	STONE: {
 		"name": "Piedra",
@@ -69,6 +80,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.16,
 	},
 	WATER: {
 		"name": "Agua",
@@ -81,6 +95,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": 20.0,
+		"conductivity": 0.25,
 	},
 	WOOD: {
 		"name": "Madera",
@@ -93,6 +110,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.08,
 	},
 	FIRE: {
 		"name": "Fuego",
@@ -105,6 +125,9 @@ const DATA: Dictionary = {
 		"emissive": true,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 850.0,
+		"conductivity": 0.35,
 	},
 	SMOKE: {
 		"name": "Humo",
@@ -117,6 +140,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 120.0,
+		"conductivity": 0.10,
 	},
 	LAVA: {
 		"name": "Lava",
@@ -129,6 +155,9 @@ const DATA: Dictionary = {
 		"emissive": true,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 1250.0,
+		"conductivity": 0.30,
 	},
 	TNT: {
 		"name": "TNT",
@@ -141,6 +170,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.12,
 	},
 	ICE: {
 		"name": "Hielo",
@@ -153,6 +185,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": -18.0,
+		"conductivity": 0.22,
 	},
 	PLANT: {
 		"name": "Planta",
@@ -165,6 +200,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.10,
 	},
 	CLONE: {
 		"name": "Clonador",
@@ -177,6 +215,9 @@ const DATA: Dictionary = {
 		"emissive": true,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.05,
 	},
 	VOID: {
 		"name": "Agujero N.",
@@ -189,6 +230,9 @@ const DATA: Dictionary = {
 		"emissive": true,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.02,
 	},
 	ACID: {
 		"name": "Ácido",
@@ -201,6 +245,9 @@ const DATA: Dictionary = {
 		"emissive": true,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 35.0,
+		"conductivity": 0.20,
 	},
 	GLASS: {
 		"name": "Vidrio",
@@ -213,6 +260,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": true,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.10,
 	},
 	METAL: {
 		"name": "Metal",
@@ -225,6 +275,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.55,
 	},
 	SPARK: {
 		"name": "Chispa",
@@ -237,6 +290,9 @@ const DATA: Dictionary = {
 		"emissive": true,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": true,
+		"default_temp": 1600.0,
+		"conductivity": 0.40,
 	},
 	OIL: {
 		"name": "Aceite",
@@ -249,6 +305,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.14,
 	},
 	GUNPOWDER: {
 		"name": "Pólvora",
@@ -261,6 +320,9 @@ const DATA: Dictionary = {
 		"emissive": false,
 		"translucent": false,
 		"acid_proof": false,
+		"magnetic": true,
+		"default_temp": 22.0,
+		"conductivity": 0.12,
 	},
 	NITROGEN: {
 		"name": "Nitrógeno",
@@ -273,6 +335,54 @@ const DATA: Dictionary = {
 		"emissive": true,
 		"translucent": false,
 		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": -196.0,
+		"conductivity": 0.42,
+	},
+	GPUMP: {
+		"name": "Bomba Grav.",
+		"key": "U",
+		"category": Category.SPECIAL,
+		"color": Color(0.68, 0.28, 0.98, 1.0),
+		"variation": 0.06,
+		"flammable": false,
+		"explosive": false,
+		"emissive": true,
+		"translucent": false,
+		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.08,
+	},
+	MAGNET: {
+		"name": "Imán",
+		"key": "I",
+		"category": Category.SPECIAL,
+		"color": Color(0.92, 0.16, 0.42, 1.0),
+		"variation": 0.04,
+		"flammable": false,
+		"explosive": false,
+		"emissive": true,
+		"translucent": false,
+		"acid_proof": true,
+		"magnetic": false,
+		"default_temp": 22.0,
+		"conductivity": 0.35,
+	},
+	IRON_DUST: {
+		"name": "Hierro Polvo",
+		"key": "J",
+		"category": Category.POWDER,
+		"color": Color(0.48, 0.50, 0.56, 1.0),
+		"variation": 0.08,
+		"flammable": false,
+		"explosive": false,
+		"emissive": false,
+		"translucent": false,
+		"acid_proof": false,
+		"magnetic": true,
+		"default_temp": 22.0,
+		"conductivity": 0.50,
 	},
 }
 
@@ -296,60 +406,120 @@ const PALETTE_ORDER: Array[int] = [
 	OIL,
 	GUNPOWDER,
 	NITROGEN,
+	GPUMP,
+	MAGNET,
+	IRON_DUST,
 	EMPTY,
 ]
 
 
-static func get_color(element_id: int, seed_byte: int, aux: int = 0) -> Color:
+static func get_default_temp(element_id: int) -> float:
+	return float(DATA.get(element_id, DATA[EMPTY]).get("default_temp", AMBIENT_TEMP))
+
+
+static func get_conductivity(element_id: int) -> float:
+	return float(DATA.get(element_id, DATA[EMPTY]).get("conductivity", 0.1))
+
+
+static func is_magnetic(element_id: int) -> bool:
+	return bool(DATA.get(element_id, DATA[EMPTY]).get("magnetic", false))
+
+
+static func get_thermal_color(temp_c: float) -> Color:
+	# Mapa de color infrarrojo real: -200°C (azul oscuro) -> 0°C (cian) -> 22°C (verde) -> 350°C (amarillo) -> 900°C (rojo) -> 1600°C+ (blanco)
+	if temp_c <= -100.0:
+		var t: float = clampf((temp_c + 250.0) / 150.0, 0.0, 1.0)
+		return Color(0.05, 0.08, 0.38).lerp(Color(0.08, 0.38, 0.92), t)
+	if temp_c <= 0.0:
+		var t: float = clampf((temp_c + 100.0) / 100.0, 0.0, 1.0)
+		return Color(0.08, 0.38, 0.92).lerp(Color(0.10, 0.85, 0.95), t)
+	if temp_c <= 50.0:
+		var t: float = clampf(temp_c / 50.0, 0.0, 1.0)
+		return Color(0.10, 0.85, 0.95).lerp(Color(0.18, 0.78, 0.34), t)
+	if temp_c <= 350.0:
+		var t: float = clampf((temp_c - 50.0) / 300.0, 0.0, 1.0)
+		return Color(0.18, 0.78, 0.34).lerp(Color(1.0, 0.88, 0.14), t)
+	if temp_c <= 950.0:
+		var t: float = clampf((temp_c - 350.0) / 600.0, 0.0, 1.0)
+		return Color(1.0, 0.88, 0.14).lerp(Color(1.0, 0.18, 0.06), t)
+	var t_hi: float = clampf((temp_c - 950.0) / 850.0, 0.0, 1.0)
+	return Color(1.0, 0.18, 0.06).lerp(Color(1.0, 0.98, 0.92), t_hi)
+
+
+static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> Color:
 	var info: Dictionary = DATA.get(element_id, DATA[EMPTY])
 	var base: Color = info["color"]
 	var variation: float = info["variation"]
 
-	# Metal electrificado brilla amarillo eléctrico intenso
+	# Metal electrificado brilla amarillo eléctrico
 	if element_id == METAL and aux >= 4:
 		return Color(1.0, 0.94, 0.35, 1.0)
 	if element_id == METAL and aux > 0:
 		return Color(0.75, 0.78, 0.62, 1.0)
 
-	# Clonador cambia ligeramente de tono al memorizar un elemento
+	# Bomba de Gravedad cambia de color según su modo (0=Atraer púrpura, 1=Subir cian, 2=Repeler magenta)
+	if element_id == GPUMP:
+		if aux == 1:
+			return Color(0.14, 0.88, 0.96, 1.0)
+		if aux == 2:
+			return Color(0.98, 0.36, 0.84, 1.0)
+		return base
+
+	# Imán: 0=Atraer rojo-fucsia, 1=Repeler azul eléctrico
+	if element_id == MAGNET:
+		if aux == 1:
+			return Color(0.18, 0.54, 1.0, 1.0)
+		return base
+
+	# Clonador muestra un tinte del elemento memorizado
 	if element_id == CLONE and aux != EMPTY and DATA.has(aux):
 		var target_col: Color = DATA[aux]["color"]
 		return base.lerp(target_col, 0.42)
 
-	if variation <= 0.0:
-		return base
-	var offset: float = (float(seed_byte) / 255.0 * 2.0 - 1.0) * variation
-	if element_id == FIRE:
-		return Color(
-			clampf(base.r + offset * 0.4, 0.75, 1.0),
-			clampf(base.g + offset * 1.4, 0.14, 0.90),
-			clampf(base.b + offset * 0.3, 0.02, 0.25),
-			1.0
-		)
-	if element_id == LAVA:
-		return Color(
-			clampf(base.r + offset * 0.3, 0.85, 1.0),
-			clampf(base.g + offset * 1.6, 0.10, 0.68),
-			clampf(base.b + offset * 0.2, 0.0, 0.12),
-			1.0
-		)
-	if element_id == GLASS:
-		return Color(
-			clampf(base.r + offset, 0.5, 1.0),
-			clampf(base.g + offset, 0.7, 1.0),
-			clampf(base.b + offset, 0.8, 1.0),
-			base.a
-		)
-	return Color(
-		clampf(base.r + offset, 0.0, 1.0),
-		clampf(base.g + offset, 0.0, 1.0),
-		clampf(base.b + offset, 0.0, 1.0),
-		1.0
-	)
+	var col: Color = base
+	if variation > 0.0:
+		var offset: float = (float(seed_byte) / 255.0 * 2.0 - 1.0) * variation
+		if element_id == FIRE:
+			col = Color(
+				clampf(base.r + offset * 0.4, 0.75, 1.0),
+				clampf(base.g + offset * 1.4, 0.14, 0.90),
+				clampf(base.b + offset * 0.3, 0.02, 0.25),
+				1.0
+			)
+		elif element_id == LAVA:
+			col = Color(
+				clampf(base.r + offset * 0.3, 0.85, 1.0),
+				clampf(base.g + offset * 1.6, 0.10, 0.68),
+				clampf(base.b + offset * 0.2, 0.0, 0.12),
+				1.0
+			)
+		elif element_id == GLASS:
+			col = Color(
+				clampf(base.r + offset, 0.5, 1.0),
+				clampf(base.g + offset, 0.7, 1.0),
+				clampf(base.b + offset, 0.8, 1.0),
+				base.a
+			)
+		else:
+			col = Color(
+				clampf(base.r + offset, 0.0, 1.0),
+				clampf(base.g + offset, 0.0, 1.0),
+				clampf(base.b + offset, 0.0, 1.0),
+				1.0
+			)
+
+	# Incandescencia realista si un sólido/polvo está súper caliente (> 450°C)
+	if temp_c > 450.0 and not bool(info["emissive"]) and not bool(info["translucent"]):
+		var glow_t: float = clampf((temp_c - 450.0) / 900.0, 0.0, 0.75)
+		col = col.lerp(Color(1.0, 0.32, 0.06, 1.0), glow_t)
+
+	return col
 
 
-static func is_emissive(element_id: int, aux: int = 0) -> bool:
+static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> bool:
 	if element_id == METAL and aux >= 4:
+		return true
+	if temp_c > 650.0 and not is_translucent(element_id):
 		return true
 	return DATA.get(element_id, DATA[EMPTY])["emissive"]
 
@@ -368,3 +538,7 @@ static func is_explosive(element_id: int) -> bool:
 
 static func is_acid_proof(element_id: int) -> bool:
 	return DATA.get(element_id, DATA[EMPTY])["acid_proof"]
+
+
+static func get_element_name(element_id: int) -> String:
+	return DATA.get(element_id, DATA[EMPTY])["name"]
