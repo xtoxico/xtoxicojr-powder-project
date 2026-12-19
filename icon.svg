@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="22" fill="#151822"/>
+  <!-- Top face (sand) -->
+  <polygon points="64,18 106,42 64,66 22,42" fill="#f3c969"/>
+  <!-- Left face (water) -->
+  <polygon points="22,42 64,66 64,110 22,86" fill="#2e86de"/>
+  <!-- Right face (fire/orange) -->
+  <polygon points="106,42 64,66 64,110 106,86" fill="#ee5253"/>
+  <!-- Subtle highlight lines -->
+  <polyline points="22,42 64,66 106,42" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="3"/>
+  <line x1="64" y1="66" x2="64" y2="110" stroke="#ffffff" stroke-opacity="0.25" stroke-width="3"/>
+</svg>

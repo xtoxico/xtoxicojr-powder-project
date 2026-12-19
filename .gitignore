@@ -1,0 +1,16 @@
+# Godot 4+ ignores
+.godot/
+*.translation
+
+# Mono / C# (por si se añade más adelante)
+.mono/
+data_*/
+mono_crash.*.json
+
+# Exportaciones y builds locales
+builds/
+export_presets.cfg
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
