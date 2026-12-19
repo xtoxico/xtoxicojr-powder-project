@@ -12,6 +12,7 @@ signal brush_shape_changed(shape: int)
 signal brush_overwrite_changed(overwrite: bool)
 signal tool_mode_changed(tool_mode: int)
 signal paused_changed(is_paused: bool)
+signal reactions_enabled_changed(enabled: bool)
 signal sim_speed_changed(speed: float)
 signal gravity_changed(grav_dir: int)
 signal weather_changed(weather: int)
@@ -99,6 +100,7 @@ var brush_radius: int = 1
 var brush_shape: int = BRUSH_SPHERE
 var brush_overwrite: bool = false
 var is_paused: bool = false
+var reactions_enabled: bool = true
 var sim_speed: float = 1.0
 var gravity_dir: int = -1
 var weather_mode: int = WEATHER_NONE
@@ -897,6 +899,9 @@ func load_template(template_id: String) -> void:
 		"disaster_fort":
 			current_project_name = "Fortaleza vs Desastres"
 			_build_template_disaster_fort()
+		"chem_lab":
+			current_project_name = "Lab Químico (118)"
+			_build_template_chem_lab()
 		"ice_garden":
 			current_project_name = "Jardín helado"
 			_build_template_ice_garden()
@@ -1142,6 +1147,59 @@ func _build_template_disaster_fort() -> void:
 		set_voxel(px, 2, cz - 8, Elements.ANT)
 
 
+func _build_template_chem_lab() -> void:
+	var cx: int = size_x / 2
+	var cz: int = size_z / 2
+	for x in range(3, size_x - 3):
+		for z in range(3, size_z - 3):
+			set_voxel(x, 0, z, Elements.STONE)
+
+	# 1. Izquierda: Tanque de Agua con Sodio (Na-11) listo arriba
+	var sx: int = maxi(6, cx - 8)
+	for y in range(1, 7):
+		for dx in range(-2, 3):
+			for dz in range(-2, 3):
+				if abs(dx) == 2 or abs(dz) == 2:
+					set_voxel(sx + dx, y, cz + dz, Elements.GLASS)
+				elif y <= 4:
+					set_voxel(sx + dx, y, cz + dz, Elements.WATER)
+	# Tapa de piedra con Sodio encima (borra la tapa para ver Sodio + Agua!)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			set_voxel(sx + dx, 6, cz + dz, Elements.STONE)
+	set_voxel(sx, 7, cz, PeriodicTable.z_to_id(11)) # Na-11 Sodio
+	set_voxel(sx, 8, cz, PeriodicTable.z_to_id(11))
+
+	# 2. Centro: Reactor de Uranio (U-92) con barras de Carbono (C-6)
+	for y in range(1, 7):
+		for dx in range(-2, 3):
+			for dz in range(-2, 3):
+				if abs(dx) == 2 or abs(dz) == 2:
+					set_voxel(cx + dx, y, cz + dz, Elements.GLASS)
+	for y in range(1, 5):
+		set_voxel(cx - 1, y, cz, PeriodicTable.z_to_id(92)) # U-92 Uranio
+		set_voxel(cx + 1, y, cz, PeriodicTable.z_to_id(92))
+		set_voxel(cx, y, cz, PeriodicTable.z_to_id(6)) # C-6 Carbono moderador
+
+	# 3. Derecha: Tubo de Neón (Ne-10) electrificado + piscina de Mercurio (Hg-80) + Oro (Au-79)
+	var rx: int = mini(size_x - 6, cx + 8)
+	set_voxel(rx, 1, cz - 3, Elements.BATTERY)
+	set_voxel(rx, 2, cz - 3, Elements.SWITCH, 1)
+	for y in range(3, 10):
+		set_voxel(rx, y, cz - 3, PeriodicTable.z_to_id(10)) # Ne-10 Neón!
+		for off in HORIZONTAL_DIRS:
+			set_voxel(rx + off.x, y, cz - 3 + off.y, Elements.GLASS)
+	# Piscina de Mercurio (Hg-80) con lingote de Oro (Au-79)
+	for dx in range(-2, 3):
+		for dz in range(1, 6):
+			if abs(dx) == 2 or dz == 1 or dz == 5:
+				set_voxel(rx + dx, 1, cz + dz, Elements.STONE)
+				set_voxel(rx + dx, 2, cz + dz, Elements.STONE)
+			else:
+				set_voxel(rx + dx, 1, cz + dz, PeriodicTable.z_to_id(80)) # Hg-80 Mercurio
+	set_voxel(rx, 3, cz + 3, PeriodicTable.z_to_id(79)) # Au-79 Oro
+
+
 func _build_template_ice_garden() -> void:
 	var cx: int = size_x / 2
 	var cz: int = size_z / 2
@@ -1225,6 +1283,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE: toggle_pause()
 			KEY_C: clear_world(true)
 			KEY_F2: reset_to_snapshot()
+			KEY_F3: toggle_reactions()
 			KEY_BRACKETLEFT: set_brush_radius(brush_radius - 1)
 			KEY_BRACKETRIGHT: set_brush_radius(brush_radius + 1)
 			KEY_M: toggle_paint_mode()
@@ -1235,12 +1294,25 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func set_element(element_id: int) -> void:
-	if not Elements.DATA.has(element_id):
+	if not Elements.is_valid_id(element_id):
 		return
 	current_element = element_id
 	if tool_mode != TOOL_PAINT:
 		set_tool_mode(TOOL_PAINT)
 	element_changed.emit(current_element)
+
+
+func toggle_reactions() -> void:
+	set_reactions_enabled(not reactions_enabled)
+
+
+func set_reactions_enabled(enabled: bool) -> void:
+	reactions_enabled = enabled
+	reactions_enabled_changed.emit(reactions_enabled)
+	project_changed.emit(
+		current_project_name,
+		"Reacciones elementales: %s [F3]" % ("ACTIVADAS" if reactions_enabled else "BLOQUEADAS (seguro)")
+	)
 
 
 func set_tool_mode(mode: int) -> void:
@@ -1558,7 +1630,7 @@ func _update_hover_and_paint(delta: float) -> void:
 			elif tool_mode == TOOL_INTERACT: _cursor_material.albedo_color = Color(0.25, 1.0, 0.55, 0.48)
 			elif current_element == Elements.EMPTY: _cursor_material.albedo_color = Color(1.0, 0.25, 0.25, 0.35)
 			else:
-				var base_col: Color = Elements.DATA[current_element]["color"]
+				var base_col: Color = Elements.get_color(current_element, 128)
 				_cursor_material.albedo_color = Color(base_col.r, base_col.g, base_col.b, 0.38)
 		_cursor_mesh.visible = true
 
@@ -1728,7 +1800,7 @@ func _simulate_step() -> void:
 				if mat == Elements.EMPTY:
 					continue
 
-				if do_thermo:
+				if do_thermo and reactions_enabled:
 					if _step_thermo(x, y, z, i, mat):
 						continue
 					mat = grid[i]
@@ -1743,6 +1815,10 @@ func _simulate_step() -> void:
 					has_pass2 = true
 					continue
 				if _updated[i] != 0:
+					continue
+
+				if PeriodicTable.is_chem_id(mat):
+					_step_chem(x, y, z, i, mat)
 					continue
 
 				match mat:
@@ -1987,45 +2063,36 @@ func _step_firework(x: int, y: int, z: int, i: int) -> void:
 func _step_ant(x: int, y: int, z: int, i: int) -> void:
 	if (_tick_counter & 1) == 1:
 		return
-	# Gravedad si la hormiga está en el aire
 	if gravity_dir != 0:
 		var below_y: int = y + gravity_dir
 		if below_y >= 0 and below_y < size_y and grid[_idx(x, below_y, z)] == Elements.EMPTY:
 			_move_cell(i, _idx(x, below_y, z), below_y)
 			return
-
-	# Cambiar de dirección ocasionalmente
 	var dir_idx: int = aux_data[i] % 4
 	if randf() < 0.22:
 		dir_idx = randi() % 4
 		aux_data[i] = dir_idx
-
 	var d: Vector2i = HORIZONTAL_DIRS[dir_idx]
-	var nx: int = x + d.x
-	var nz: int = z + d.y
+	var nx: int = x + d.x; var nz: int = z + d.y
 	if not _in_bounds(nx, y, nz):
 		aux_data[i] = (dir_idx + 1) % 4
 		return
-
 	var ni: int = _idx(nx, y, nz)
 	var nmat: int = grid[ni]
 	if nmat == Elements.EMPTY:
 		_move_cell(i, ni, y)
 		return
-	# Excava arena o nieve dejando túneles 3D!
-	if nmat == Elements.SAND or nmat == Elements.SNOW:
+	if reactions_enabled and (nmat == Elements.SAND or nmat == Elements.SNOW):
 		grid[ni] = Elements.EMPTY
 		_move_cell(i, ni, y)
 		return
-	# Come plantas y puede reproducirse
-	if nmat == Elements.PLANT:
+	if reactions_enabled and nmat == Elements.PLANT:
 		grid[ni] = Elements.EMPTY
 		_move_cell(i, ni, y)
 		if randf() < 0.20 and _voxel_count < _total_cells / 2:
 			set_voxel(x, y, z, Elements.ANT)
 			_updated[i] = 1
 		return
-	# Trepa 1 bloque si el espacio de arriba está libre
 	if y + 1 < size_y and grid[_idx(nx, y + 1, nz)] == Elements.EMPTY:
 		_move_cell(i, _idx(nx, y + 1, nz), y + 1)
 		return
@@ -2033,12 +2100,10 @@ func _step_ant(x: int, y: int, z: int, i: int) -> void:
 
 
 func _step_virus(x: int, y: int, z: int, _i: int) -> void:
-	if randf() > 0.14:
+	if not reactions_enabled or randf() > 0.14:
 		return
 	var off: Vector3i = NEIGHBORS_6[randi() % 6]
-	var nx: int = x + off.x
-	var ny: int = y + off.y
-	var nz: int = z + off.z
+	var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
 	if not _in_bounds(nx, ny, nz):
 		return
 	var ni: int = _idx(nx, ny, nz)
@@ -2049,21 +2114,155 @@ func _step_virus(x: int, y: int, z: int, _i: int) -> void:
 
 
 func _step_cure(x: int, y: int, z: int, i: int) -> void:
-	for off in NEIGHBORS_6:
-		var nx: int = x + off.x
-		var ny: int = y + off.y
-		var nz: int = z + off.z
-		if not _in_bounds(nx, ny, nz):
-			continue
-		var ni: int = _idx(nx, ny, nz)
-		if grid[ni] == Elements.VIRUS:
-			set_voxel(nx, ny, nz, Elements.PLANT if randf() < 0.7 else Elements.EMPTY)
-			_updated[ni] = 1
-			if randf() < 0.45:
-				grid[i] = Elements.EMPTY
+	if reactions_enabled:
+		for off in NEIGHBORS_6:
+			var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+			if not _in_bounds(nx, ny, nz): continue
+			var ni: int = _idx(nx, ny, nz)
+			if grid[ni] == Elements.VIRUS:
+				set_voxel(nx, ny, nz, Elements.PLANT if randf() < 0.7 else Elements.EMPTY)
+				_updated[ni] = 1
+				if randf() < 0.45:
+					grid[i] = Elements.EMPTY
+					_dirty = true
+					return
+	_step_oil(x, y, z, i)
+
+
+# --- SIMULACIÓN COMPLETA DE LOS 118 ELEMENTOS DE LA TABLA PERIÓDICA ---
+
+func _step_chem(x: int, y: int, z: int, i: int, mat: int) -> void:
+	var atomic_z: int = PeriodicTable.id_to_z(mat)
+	var fam: int = PeriodicTable.get_family(atomic_z)
+	var state: int = PeriodicTable.get_state(atomic_z)
+	var melt_c: float = PeriodicTable.get_melting_point(atomic_z)
+
+	# 1. Conducción eléctrica en metales químicos y brillo neón en gases nobles
+	if aux_data[i] > 0:
+		if PeriodicTable.is_conductive_metal(atomic_z):
+			if aux_data[i] >= 5:
+				_energize_neighbors(x, y, z, true)
+			aux_data[i] -= 1
+			_dirty = true
+		elif fam == PeriodicTable.FAM_NOBLE:
+			if aux_data[i] >= 5:
+				for off in NEIGHBORS_6:
+					var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+					if _in_bounds(nx, ny, nz):
+						var ni: int = _idx(nx, ny, nz)
+						if grid[ni] == mat and aux_data[ni] < aux_data[i] - 1:
+							aux_data[ni] = aux_data[i]
+							_updated[ni] = 1
+							_dirty = true
+			aux_data[i] -= 1
+			_dirty = true
+
+	# 2. Reacciones químicas y desintegración/transmutación nuclear (solo si Reacciones [F3] = ON)
+	if reactions_enabled:
+		# A. Metales Alcalinos (Li, Na, K, Rb, Cs, Fr) + Agua -> ¡EXPLOSIÓN!
+		if fam == PeriodicTable.FAM_ALKALI:
+			for off in NEIGHBORS_6:
+				var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+				if not _in_bounds(nx, ny, nz): continue
+				var ni: int = _idx(nx, ny, nz)
+				if grid[ni] == Elements.WATER:
+					var blast_r: int = 1 if atomic_z == 3 else (2 if atomic_z == 11 else (3 if atomic_z == 19 else 4))
+					grid[i] = Elements.FIRE
+					life[i] = 18
+					temp[i] = 1100.0
+					grid[ni] = Elements.SMOKE
+					life[ni] = 24
+					_queue_explosion(Vector3i(x, y, z), blast_r)
+					_dirty = true
+					return
+
+		# B. Radiactivos (U-92, Pu-94, Ra-88, Th-90, Po-84, etc.): emiten neutrones y transmutan!
+		if PeriodicTable.is_radioactive(atomic_z):
+			if randf() < (0.025 if atomic_z >= 92 else 0.012):
+				var rd: int = randi() % 6
+				var roff: Vector3i = Elements.DIR_6[rd]
+				var nx: int = x + roff.x; var ny: int = y + roff.y; var nz: int = z + roff.z
+				if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.EMPTY:
+					set_voxel(nx, ny, nz, Elements.NEUTRON, rd)
+					_updated[_idx(nx, ny, nz)] = 1
+			# Desintegración radiactiva natural: el Uranio/radiactivos se convierten en Plomo (Pb-82) o Bario (Ba-56)!
+			if randf() < (0.0025 if atomic_z >= 92 else 0.0018):
+				var daughter_z: int = 56 if (atomic_z == 92 and randf() < 0.5) else 82
+				var cur_t: float = temp[i]
+				set_voxel(x, y, z, PeriodicTable.z_to_id(daughter_z))
+				temp[i] = minf(cur_t + 180.0, 2600.0)
 				_dirty = true
 				return
-	_step_oil(x, y, z, i)
+			# Sobrecarga nuclear por calor extremo
+			if (atomic_z == 92 or atomic_z == 94) and temp[i] >= 1550.0:
+				grid[i] = Elements.FIRE
+				life[i] = 18
+				_queue_explosion(Vector3i(x, y, z), 5)
+				_dirty = true
+				return
+
+		# C. Halógenos reactivos (Flúor F-9, Cloro Cl-17, Bromo Br-35): corroen materiales no resistentes
+		if fam == PeriodicTable.FAM_HALOGEN and atomic_z <= 35 and randf() < 0.16:
+			var off: Vector3i = NEIGHBORS_6[randi() % 6]
+			var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+			if _in_bounds(nx, ny, nz):
+				var ni: int = _idx(nx, ny, nz)
+				var nmat: int = grid[ni]
+				if nmat != Elements.EMPTY and not Elements.is_acid_proof(nmat):
+					grid[ni] = Elements.SMOKE
+					life[ni] = 20
+					_updated[ni] = 1
+					if randf() < 0.5:
+						grid[i] = Elements.EMPTY
+					_dirty = true
+					if _sfx != null: _sfx.play("sizzle")
+					return
+
+		# D. Fósforo (P-15) se incendia solo a partir de 44 °C!
+		if atomic_z == 15 and temp[i] >= 44.0:
+			set_voxel(x, y, z, Elements.FIRE)
+			return
+
+		# E. Oxígeno (O-8) aviva llamas adyacentes
+		if atomic_z == 8:
+			for off in NEIGHBORS_6:
+				var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+				if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.FIRE:
+					set_voxel(x, y, z, Elements.FIRE)
+					temp[i] = 1150.0
+					return
+
+	# 3. Movimiento físico según estado (Gas / Líquido o Metal fundido / Sólido)
+	if state == PeriodicTable.STATE_GAS:
+		# Gases ligeros (H, He, N, Ne) suben; gases más pesados (O, F, Cl, Ar, Kr, Xe, Rn) flotan/se dispersan
+		var light_gas: bool = (atomic_z == 1 or atomic_z == 2 or atomic_z == 7 or atomic_z == 10)
+		var dy: int = (1 if randf() < 0.65 else 0) if light_gas else randi_range(-1, 1)
+		if gravity_dir > 0: dy = -dy
+		var dx: int = randi_range(-1, 1)
+		var dz: int = randi_range(-1, 1)
+		var nx: int = x + dx; var ny: int = y + dy; var nz: int = z + dz
+		if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.EMPTY:
+			_move_cell(i, _idx(nx, ny, nz), ny)
+		return
+
+	# Líquidos naturales (Hg, Br, Cn) o sólidos fundidos por temperatura (ej. Galio a 30 °C, Oro a 1064 °C!)
+	if state == PeriodicTable.STATE_LIQUID or (reactions_enabled and temp[i] >= melt_c):
+		# Mercurio (Hg-80) es súper denso: se hunde bajo el agua y el aceite!
+		if atomic_z == 80 and gravity_dir != 0:
+			var ny: int = y + gravity_dir
+			if ny >= 0 and ny < size_y:
+				var bi: int = _idx(x, ny, z)
+				var bmat: int = grid[bi]
+				if bmat == Elements.WATER or bmat == Elements.OIL:
+					_swap_cells(i, bi)
+					_mark_layer_near(ny)
+					return
+		_step_oil(x, y, z, i)
+		return
+
+	# Polvos químicos (Sodio/Potasio/Fósforo/Azufre caen si no tienen soporte? Mejor: sólidos se quedan firmes salvo polvos como S-16 y P-15)
+	if atomic_z == 16 or atomic_z == 15:
+		_step_powder(x, y, z, i)
 
 
 # --- ELECTRÓNICA UNIFICADA (BATERÍA, METAL, SWITCH, LED, NOTA, DELAY, NOT, CAÑÓN) ---
@@ -2113,7 +2312,7 @@ func _energize_neighbors(x: int, y: int, z: int, from_metal: bool = false) -> vo
 					life[ni] = 16 # Cooldown del cañón
 					_fire_cannon(nx, ny, nz, aux_data[ni])
 			Elements.TNT, Elements.GUNPOWDER:
-				if from_metal:
+				if from_metal and reactions_enabled:
 					grid[ni] = Elements.FIRE
 					life[ni] = 12
 					temp[ni] = 950.0
@@ -2121,7 +2320,23 @@ func _energize_neighbors(x: int, y: int, z: int, from_metal: bool = false) -> vo
 					record_mission("electric_boom", 1)
 					_updated[ni] = 1
 			_:
-				if from_metal and Elements.is_flammable(nmat) and randf() < 0.35:
+				if PeriodicTable.is_chem_id(nmat):
+					var cz: int = PeriodicTable.id_to_z(nmat)
+					if PeriodicTable.is_conductive_metal(cz) and aux_data[ni] == 0:
+						aux_data[ni] = 5
+						_updated[ni] = 1
+						_dirty = true
+					elif PeriodicTable.get_family(cz) == PeriodicTable.FAM_NOBLE:
+						aux_data[ni] = 6
+						_updated[ni] = 1
+						_dirty = true
+					elif from_metal and reactions_enabled and cz == 1:
+						# Hidrógeno + chispa eléctrica = explosión!
+						grid[ni] = Elements.FIRE
+						life[ni] = 16
+						_queue_explosion(Vector3i(nx, ny, nz), 3)
+						_updated[ni] = 1
+				elif from_metal and reactions_enabled and Elements.is_flammable(nmat) and randf() < 0.35:
 					grid[ni] = Elements.FIRE
 					life[ni] = randi_range(16, 32)
 					temp[ni] = 850.0
@@ -2246,12 +2461,10 @@ func _has_powered_neighbor(x: int, y: int, z: int) -> bool:
 # --- FÍSICA NUCLEAR, LÁSER Y ELEMENTOS BASE ---
 
 func _step_plutonium(x: int, y: int, z: int, i: int) -> void:
-	if randf() < 0.015:
+	if reactions_enabled and randf() < 0.015:
 		var d: int = randi() % 6
 		var off: Vector3i = Elements.DIR_6[d]
-		var nx: int = x + off.x
-		var ny: int = y + off.y
-		var nz: int = z + off.z
+		var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
 		if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.EMPTY:
 			set_voxel(nx, ny, nz, Elements.NEUTRON, d)
 			_updated[_idx(nx, ny, nz)] = 1
@@ -2260,55 +2473,47 @@ func _step_plutonium(x: int, y: int, z: int, i: int) -> void:
 
 func _step_neutron(x: int, y: int, z: int, i: int) -> void:
 	if life[i] <= 1:
-		grid[i] = Elements.EMPTY
-		life[i] = 0
-		temp[i] = Elements.AMBIENT_TEMP
-		_dirty = true
-		return
+		grid[i] = Elements.EMPTY; life[i] = 0; temp[i] = Elements.AMBIENT_TEMP; _dirty = true; return
 	life[i] -= 1
 
 	var d: int = aux_data[i] % 6
 	var off: Vector3i = Elements.DIR_6[d]
-	var nx: int = x + off.x
-	var ny: int = y + off.y
-	var nz: int = z + off.z
+	var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
 	if not _in_bounds(nx, ny, nz):
-		grid[i] = Elements.EMPTY
-		life[i] = 0
-		_dirty = true
-		return
+		grid[i] = Elements.EMPTY; life[i] = 0; _dirty = true; return
 
 	var ni: int = _idx(nx, ny, nz)
 	var nmat: int = grid[ni]
 	if nmat == Elements.EMPTY:
 		_move_cell(i, ni, ny)
 		return
-	if nmat == Elements.GRAPHITE:
-		temp[ni] = minf(temp[ni] + 15.0, 2600.0)
-		grid[i] = Elements.EMPTY
-		life[i] = 0
-		_dirty = true
+	if not reactions_enabled:
+		aux_data[i] = randi() % 6
 		return
-	if nmat == Elements.PLUTONIUM:
+	if nmat == Elements.GRAPHITE or nmat == PeriodicTable.z_to_id(6):
+		temp[ni] = minf(temp[ni] + 15.0, 2600.0)
+		grid[i] = Elements.EMPTY; life[i] = 0; _dirty = true; return
+	if nmat == Elements.PLUTONIUM or (PeriodicTable.is_chem_id(nmat) and PeriodicTable.is_radioactive(PeriodicTable.id_to_z(nmat))):
+		# ¡FISIÓN Y TRANSMUTACIÓN NUCLEAR! El Uranio (U-92) se convierte en Bario (Ba-56) + Kriptón (Kr-36)!
+		var is_uranium: bool = (nmat == PeriodicTable.z_to_id(92))
 		temp[ni] = minf(temp[ni] + 720.0, 3000.0)
+		if is_uranium:
+			set_voxel(nx, ny, nz, PeriodicTable.z_to_id(56)) # Bario (Ba-56)
+			temp[ni] = 1100.0
 		record_mission("nuclear_fission", 1)
 		if _sfx != null: _sfx.play("pop")
 		var spawned: int = 0
 		for k in range(6):
 			var rd: int = (d + k + 1) % 6
 			var roff: Vector3i = Elements.DIR_6[rd]
-			var sx: int = nx + roff.x
-			var sy: int = ny + roff.y
-			var sz: int = nz + roff.z
+			var sx: int = nx + roff.x; var sy: int = ny + roff.y; var sz: int = nz + roff.z
 			if _in_bounds(sx, sy, sz) and grid[_idx(sx, sy, sz)] == Elements.EMPTY:
-				set_voxel(sx, sy, sz, Elements.NEUTRON if spawned < 2 else Elements.FIRE, rd)
+				var prod: int = Elements.NEUTRON if spawned < 2 else (PeriodicTable.z_to_id(36) if is_uranium else Elements.FIRE)
+				set_voxel(sx, sy, sz, prod, rd)
 				_updated[_idx(sx, sy, sz)] = 1
 				spawned += 1
 				if spawned >= 3: break
-		grid[i] = Elements.EMPTY
-		life[i] = 0
-		_dirty = true
-		return
+		grid[i] = Elements.EMPTY; life[i] = 0; _dirty = true; return
 	if nmat == Elements.WATER:
 		temp[ni] = minf(temp[ni] + 45.0, 400.0)
 		aux_data[i] = randi() % 6
@@ -2584,24 +2789,25 @@ func _step_oil(x: int, y: int, z: int, i: int) -> void:
 
 func _step_lava(x: int, y: int, z: int, i: int) -> void:
 	if randf() < 0.12: color_seed[i] = randi() & 0xFF; _dirty = true
-	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz): continue
-		var ni: int = _idx(nx, ny, nz)
-		var nmat: int = grid[ni]
-		if nmat == Elements.WATER:
-			grid[i] = Elements.STONE; temp[i] = 350.0; color_seed[i] = randi() & 0xFF
-			grid[ni] = Elements.SMOKE; life[ni] = randi_range(24, 48); temp[ni] = 160.0
-			_updated[i] = 1; _updated[ni] = 1; _dirty = true
-			if _sfx != null: _sfx.play("sizzle")
-			return
-		elif nmat == Elements.ICE or nmat == Elements.SNOW:
-			grid[ni] = Elements.WATER; temp[ni] = 45.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
-		elif Elements.is_explosive(nmat):
-			grid[ni] = Elements.FIRE; life[ni] = 12; temp[ni] = 950.0
-			_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2); _updated[ni] = 1
-		elif Elements.is_flammable(nmat) and randf() < (0.45 if nmat == Elements.OIL else 0.18):
-			grid[ni] = Elements.FIRE; life[ni] = randi_range(16, 36); temp[ni] = 850.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
+	if reactions_enabled:
+		for offset in NEIGHBORS_6:
+			var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+			if not _in_bounds(nx, ny, nz): continue
+			var ni: int = _idx(nx, ny, nz)
+			var nmat: int = grid[ni]
+			if nmat == Elements.WATER:
+				grid[i] = Elements.STONE; temp[i] = 350.0; color_seed[i] = randi() & 0xFF
+				grid[ni] = Elements.SMOKE; life[ni] = randi_range(24, 48); temp[ni] = 160.0
+				_updated[i] = 1; _updated[ni] = 1; _dirty = true
+				if _sfx != null: _sfx.play("sizzle")
+				return
+			elif nmat == Elements.ICE or nmat == Elements.SNOW:
+				grid[ni] = Elements.WATER; temp[ni] = 45.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
+			elif Elements.is_explosive(nmat):
+				grid[ni] = Elements.FIRE; life[ni] = 12; temp[ni] = 950.0
+				_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2); _updated[ni] = 1
+			elif Elements.is_flammable(nmat) and randf() < (0.45 if nmat == Elements.OIL else 0.18):
+				grid[ni] = Elements.FIRE; life[ni] = randi_range(16, 36); temp[ni] = 850.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
 	if gravity_dir != 0:
 		var ny: int = y + gravity_dir
 		if ny >= 0 and ny < size_y:
@@ -2623,44 +2829,46 @@ func _step_lava(x: int, y: int, z: int, i: int) -> void:
 
 
 func _step_acid(x: int, y: int, z: int, i: int) -> void:
-	var start_n: int = randi() % NEIGHBORS_6.size()
-	for k in range(NEIGHBORS_6.size()):
-		var offset: Vector3i = NEIGHBORS_6[(start_n + k) % NEIGHBORS_6.size()]
-		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz): continue
-		var ni: int = _idx(nx, ny, nz)
-		var nmat: int = grid[ni]
-		if nmat != Elements.EMPTY and not Elements.is_acid_proof(nmat):
-			if randf() < 0.30:
-				grid[ni] = Elements.SMOKE if randf() < 0.45 else Elements.EMPTY
-				life[ni] = randi_range(16, 36) if grid[ni] == Elements.SMOKE else 0
-				aux_data[ni] = 0; temp[ni] = 75.0 if grid[ni] == Elements.SMOKE else Elements.AMBIENT_TEMP; _updated[ni] = 1
-				if randf() < 0.65: grid[i] = Elements.EMPTY; life[i] = 0; temp[i] = Elements.AMBIENT_TEMP
-				_updated[i] = 1; _dirty = true
-				if _sfx != null: _sfx.play("sizzle")
-				return
+	if reactions_enabled:
+		var start_n: int = randi() % NEIGHBORS_6.size()
+		for k in range(NEIGHBORS_6.size()):
+			var offset: Vector3i = NEIGHBORS_6[(start_n + k) % NEIGHBORS_6.size()]
+			var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+			if not _in_bounds(nx, ny, nz): continue
+			var ni: int = _idx(nx, ny, nz)
+			var nmat: int = grid[ni]
+			if nmat != Elements.EMPTY and not Elements.is_acid_proof(nmat):
+				if randf() < 0.30:
+					grid[ni] = Elements.SMOKE if randf() < 0.45 else Elements.EMPTY
+					life[ni] = randi_range(16, 36) if grid[ni] == Elements.SMOKE else 0
+					aux_data[ni] = 0; temp[ni] = 75.0 if grid[ni] == Elements.SMOKE else Elements.AMBIENT_TEMP; _updated[ni] = 1
+					if randf() < 0.65: grid[i] = Elements.EMPTY; life[i] = 0; temp[i] = Elements.AMBIENT_TEMP
+					_updated[i] = 1; _dirty = true
+					if _sfx != null: _sfx.play("sizzle")
+					return
 	_step_oil(x, y, z, i)
 
 
 func _step_nitrogen(x: int, y: int, z: int, i: int) -> void:
-	if life[i] <= 1:
-		grid[i] = Elements.SMOKE; life[i] = randi_range(16, 32); temp[i] = -60.0; _dirty = true; return
-	life[i] -= 1
-	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz): continue
-		var ni: int = _idx(nx, ny, nz)
-		var nmat: int = grid[ni]
-		if nmat == Elements.WATER:
-			grid[ni] = Elements.ICE; temp[ni] = -40.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
-			record_mission("cryo_master", 1)
-		elif nmat == Elements.LAVA:
-			grid[ni] = Elements.STONE; temp[ni] = 120.0; color_seed[ni] = randi() & 0xFF
-			grid[i] = Elements.SMOKE; life[i] = randi_range(20, 40); _updated[i] = 1; _updated[ni] = 1; _dirty = true
-			if _sfx != null: _sfx.play("sizzle")
-			return
-		elif nmat == Elements.FIRE:
-			grid[ni] = Elements.SMOKE; life[ni] = randi_range(14, 28); temp[ni] = 40.0; _updated[ni] = 1; _dirty = true
+	if reactions_enabled:
+		if life[i] <= 1:
+			grid[i] = Elements.SMOKE; life[i] = randi_range(16, 32); temp[i] = -60.0; _dirty = true; return
+		life[i] -= 1
+		for offset in NEIGHBORS_6:
+			var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+			if not _in_bounds(nx, ny, nz): continue
+			var ni: int = _idx(nx, ny, nz)
+			var nmat: int = grid[ni]
+			if nmat == Elements.WATER:
+				grid[ni] = Elements.ICE; temp[ni] = -40.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
+				record_mission("cryo_master", 1)
+			elif nmat == Elements.LAVA:
+				grid[ni] = Elements.STONE; temp[ni] = 120.0; color_seed[ni] = randi() & 0xFF
+				grid[i] = Elements.SMOKE; life[i] = randi_range(20, 40); _updated[i] = 1; _updated[ni] = 1; _dirty = true
+				if _sfx != null: _sfx.play("sizzle")
+				return
+			elif nmat == Elements.FIRE:
+				grid[ni] = Elements.SMOKE; life[ni] = randi_range(14, 28); temp[ni] = 40.0; _updated[ni] = 1; _dirty = true
 	_step_oil(x, y, z, i)
 
 
@@ -2710,7 +2918,7 @@ func _step_spark(x: int, y: int, z: int, i: int) -> void:
 
 
 func _step_plant(x: int, y: int, z: int, _i: int) -> void:
-	if randf() > 0.18: return
+	if not reactions_enabled or randf() > 0.18: return
 	for offset in NEIGHBORS_6:
 		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
 		if not _in_bounds(nx, ny, nz): continue
@@ -2730,23 +2938,24 @@ func _step_fire(x: int, y: int, z: int, i: int) -> void:
 		else: grid[i] = Elements.EMPTY; life[i] = 0; temp[i] = Elements.AMBIENT_TEMP
 		_dirty = true; return
 	life[i] -= 1; color_seed[i] = randi() & 0xFF; _dirty = true
-	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz): continue
-		var ni: int = _idx(nx, ny, nz)
-		var nmat: int = grid[ni]
-		if nmat == Elements.WATER:
-			grid[i] = Elements.SMOKE; life[i] = randi_range(18, 36); temp[i] = 110.0
-			grid[ni] = Elements.EMPTY; life[ni] = 0; temp[ni] = Elements.AMBIENT_TEMP; _updated[i] = 1; _updated[ni] = 1
-			if _sfx != null: _sfx.play("sizzle")
-			return
-		elif (nmat == Elements.ICE or nmat == Elements.SNOW) and randf() < 0.35:
-			grid[ni] = Elements.WATER; temp[ni] = 28.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1
-		elif Elements.is_explosive(nmat):
-			grid[ni] = Elements.FIRE; life[ni] = 12; temp[ni] = 950.0
-			_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2); _updated[ni] = 1
-		elif Elements.is_flammable(nmat) and randf() < (0.48 if nmat == Elements.OIL else 0.12):
-			grid[ni] = Elements.FIRE; life[ni] = randi_range(18, 40); temp[ni] = 850.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1
+	if reactions_enabled:
+		for offset in NEIGHBORS_6:
+			var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+			if not _in_bounds(nx, ny, nz): continue
+			var ni: int = _idx(nx, ny, nz)
+			var nmat: int = grid[ni]
+			if nmat == Elements.WATER:
+				grid[i] = Elements.SMOKE; life[i] = randi_range(18, 36); temp[i] = 110.0
+				grid[ni] = Elements.EMPTY; life[ni] = 0; temp[ni] = Elements.AMBIENT_TEMP; _updated[i] = 1; _updated[ni] = 1
+				if _sfx != null: _sfx.play("sizzle")
+				return
+			elif (nmat == Elements.ICE or nmat == Elements.SNOW) and randf() < 0.35:
+				grid[ni] = Elements.WATER; temp[ni] = 28.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1
+			elif Elements.is_explosive(nmat):
+				grid[ni] = Elements.FIRE; life[ni] = 12; temp[ni] = 950.0
+				_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2); _updated[ni] = 1
+			elif Elements.is_flammable(nmat) and randf() < (0.48 if nmat == Elements.OIL else 0.12):
+				grid[ni] = Elements.FIRE; life[ni] = randi_range(18, 40); temp[ni] = 850.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1
 	var ry: int = y + (1 if gravity_dir <= 0 else -1)
 	if ry >= 0 and ry < size_y and randf() < 0.65:
 		var nx: int = x + randi_range(-1, 1); var nz: int = z + randi_range(-1, 1)

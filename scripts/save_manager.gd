@@ -17,6 +17,7 @@ const TEMPLATES: Array[Dictionary] = [
 	{"id": "laser_electronics", "name": "Láser y LEDs", "description": "Láser rebotando en espejo + Batería, Switch y LEDs."},
 	{"id": "music_machine", "name": "Máquina Musical", "description": "Secuenciador musical con notas Do-Do+, LEDs y cañón de fuegos artificiales."},
 	{"id": "disaster_fort", "name": "Fortaleza Desastres", "description": "Refugio blindado con cañón y hormigas, listo para meteoritos o tormenta."},
+	{"id": "chem_lab", "name": "Lab Químico (118)", "description": "Uranio (U-92), Sodio+Agua, Neón eléctrico y Mercurio líquido."},
 	{"id": "ice_garden", "name": "Jardín helado", "description": "Plantas, bloques de hielo y agua."},
 ]
 

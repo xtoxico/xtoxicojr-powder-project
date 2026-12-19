@@ -35,6 +35,17 @@ var _photo_mode: bool = false
 var _element_buttons: Dictionary = {}
 var _palette_tab_buttons: Dictionary = {}
 var _active_palette_filter: String = "all"
+var _elem_grid: GridContainer
+var _search_input: LineEdit
+var _search_chem_buttons: Array[Button] = []
+var _active_elem_label: Label
+var _active_elem_swatch: ColorRect
+
+var _reactions_button: Button
+var _ptable_overlay: ColorRect
+var _ptable_search: LineEdit
+var _ptable_info_label: Label
+var _ptable_buttons: Dictionary = {}
 
 var _brush_preset_buttons: Dictionary = {}
 var _shape_buttons: Dictionary = {}
@@ -127,6 +138,7 @@ func _ready() -> void:
 		_world.brush_overwrite_changed.connect(_on_brush_overwrite_changed)
 		_world.tool_mode_changed.connect(_on_tool_mode_changed)
 		_world.paused_changed.connect(_on_paused_changed)
+		_world.reactions_enabled_changed.connect(_on_reactions_enabled_changed)
 		_world.sim_speed_changed.connect(_on_sim_speed_changed)
 		_world.gravity_changed.connect(_on_gravity_changed)
 		_world.weather_changed.connect(_on_weather_changed)
@@ -151,6 +163,7 @@ func _ready() -> void:
 		_on_brush_shape_changed(_world.brush_shape)
 		_on_brush_overwrite_changed(_world.brush_overwrite)
 		_on_paused_changed(_world.is_paused)
+		_on_reactions_enabled_changed(_world.reactions_enabled)
 		_on_sim_speed_changed(_world.sim_speed)
 		_on_gravity_changed(_world.gravity_dir)
 		_on_weather_changed(_world.weather_mode)
@@ -214,8 +227,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F9:
 			_set_photo_mode(not _photo_mode)
+		elif event.keycode == KEY_F4:
+			var open_now: bool = _ptable_overlay != null and _ptable_overlay.visible
+			_set_ptable_open(not open_now)
 		elif event.keycode == KEY_ESCAPE:
 			if _photo_mode: _set_photo_mode(false)
+			elif _ptable_overlay != null and _ptable_overlay.visible: _set_ptable_open(false)
 			elif _creations_overlay != null and _creations_overlay.visible: _set_creations_open(false)
 			elif _stamps_overlay != null and _stamps_overlay.visible: _set_stamps_open(false)
 			elif _missions_overlay != null and _missions_overlay.visible: _set_missions_open(false)
@@ -302,6 +319,39 @@ func _build_ui() -> void:
 	_stats_label.add_theme_color_override("font_color", Color(0.72, 0.78, 0.90, 1.0))
 	left_vbox.add_child(_stats_label)
 
+	# Indicador de elemento seleccionado + botón Tabla Periódica [F4]
+	var sel_row := HBoxContainer.new()
+	sel_row.add_theme_constant_override("separation", 6)
+	left_vbox.add_child(sel_row)
+
+	_active_elem_swatch = ColorRect.new()
+	_active_elem_swatch.custom_minimum_size = Vector2(18, 18)
+	_active_elem_swatch.color = Color(0.92, 0.78, 0.42, 1.0)
+	sel_row.add_child(_active_elem_swatch)
+
+	_active_elem_label = Label.new()
+	_active_elem_label.text = "Arena"
+	_active_elem_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_active_elem_label.add_theme_font_size_override("font_size", 12)
+	_active_elem_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.80, 1.0))
+	sel_row.add_child(_active_elem_label)
+
+	var ptable_btn := Button.new()
+	ptable_btn.text = "Tabla Periódica [F4]"
+	ptable_btn.add_theme_font_size_override("font_size", 11)
+	ptable_btn.focus_mode = Control.FOCUS_NONE
+	ptable_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.24, 0.18, 0.54, 0.95), Color(0.65, 0.50, 1.0, 1.0)))
+	ptable_btn.pressed.connect(func() -> void: _set_ptable_open(true))
+	left_vbox.add_child(ptable_btn)
+
+	# Buscador instantáneo (busca en los 40 materiales + los 118 elementos químicos!)
+	_search_input = LineEdit.new()
+	_search_input.placeholder_text = "Buscar elemento (ej: Uranio, Au, 92, TNT)..."
+	_search_input.clear_button_enabled = true
+	_search_input.add_theme_font_size_override("font_size", 11)
+	_search_input.text_changed.connect(_on_search_changed)
+	left_vbox.add_child(_search_input)
+
 	var filter_grid := GridContainer.new()
 	filter_grid.columns = 3
 	filter_grid.add_theme_constant_override("h_separation", 3)
@@ -321,20 +371,25 @@ func _build_ui() -> void:
 		fb.text = fitem["name"]
 		fb.add_theme_font_size_override("font_size", 10)
 		fb.focus_mode = Control.FOCUS_NONE
-		fb.pressed.connect(func() -> void: _apply_palette_filter(fid))
+		fb.pressed.connect(func() -> void:
+			if _search_input != null and not _search_input.text.is_empty():
+				_search_input.text = ""
+				_on_search_changed("")
+			_apply_palette_filter(fid)
+		)
 		filter_grid.add_child(fb)
 		_palette_tab_buttons[fid] = fb
 
 	var pal_scroll := ScrollContainer.new()
 	pal_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pal_scroll.custom_minimum_size = Vector2(258, 430)
+	pal_scroll.custom_minimum_size = Vector2(258, 350)
 	left_vbox.add_child(pal_scroll)
 
-	var elem_grid := GridContainer.new()
-	elem_grid.columns = 2
-	elem_grid.add_theme_constant_override("h_separation", 4)
-	elem_grid.add_theme_constant_override("v_separation", 4)
-	pal_scroll.add_child(elem_grid)
+	_elem_grid = GridContainer.new()
+	_elem_grid.columns = 2
+	_elem_grid.add_theme_constant_override("h_separation", 4)
+	_elem_grid.add_theme_constant_override("v_separation", 4)
+	pal_scroll.add_child(_elem_grid)
 
 	for elem_id in Elements.PALETTE_ORDER:
 		var info: Dictionary = Elements.DATA[elem_id]
@@ -357,7 +412,7 @@ func _build_ui() -> void:
 		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(swatch)
 
-		elem_grid.add_child(btn)
+		_elem_grid.add_child(btn)
 		_element_buttons[elem_id] = btn
 
 	_apply_palette_filter("all")
@@ -474,7 +529,7 @@ func _build_ui() -> void:
 	photo_btn.pressed.connect(func() -> void: _set_photo_mode(true))
 	top_row2.add_child(photo_btn)
 
-	# Fila 3: Reiniciar | Deshacer
+	# Fila 3: Reiniciar | Deshacer | Reacciones [F3]
 	var quick_row := HBoxContainer.new()
 	quick_row.add_theme_constant_override("separation", 4)
 	right_vbox.add_child(quick_row)
@@ -482,7 +537,7 @@ func _build_ui() -> void:
 	var reset_btn := Button.new()
 	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	reset_btn.text = "Reiniciar [F2]"
-	reset_btn.add_theme_font_size_override("font_size", 11)
+	reset_btn.add_theme_font_size_override("font_size", 10)
 	reset_btn.focus_mode = Control.FOCUS_NONE
 	reset_btn.pressed.connect(func() -> void:
 		if _world != null: _world.reset_to_snapshot()
@@ -491,13 +546,23 @@ func _build_ui() -> void:
 
 	var undo_btn := Button.new()
 	undo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	undo_btn.text = "Deshacer [Ctrl+Z]"
-	undo_btn.add_theme_font_size_override("font_size", 11)
+	undo_btn.text = "Deshacer"
+	undo_btn.add_theme_font_size_override("font_size", 10)
 	undo_btn.focus_mode = Control.FOCUS_NONE
 	undo_btn.pressed.connect(func() -> void:
 		if _world != null: _world.undo()
 	)
 	quick_row.add_child(undo_btn)
+
+	_reactions_button = Button.new()
+	_reactions_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_reactions_button.text = "Reacc. [F3]: ON"
+	_reactions_button.add_theme_font_size_override("font_size", 10)
+	_reactions_button.focus_mode = Control.FOCUS_NONE
+	_reactions_button.pressed.connect(func() -> void:
+		if _world != null: _world.toggle_reactions()
+	)
+	quick_row.add_child(_reactions_button)
 
 	# 4 Pestañas: Pinceles | Prop °C | Desastres | Mundo
 	var tab_bar := HBoxContainer.new()
@@ -542,7 +607,7 @@ func _build_ui() -> void:
 
 	var help_label := Label.new()
 	help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help_label.text = "Clic Izq: Pintar  •  Shift+Clic: Interruptor/Nota/Girar  •  Tab: Volar por dentro (WASD+Q/E)  •  Y: Fijar cursor  •  H: Térmica  •  F9: Foto"
+	help_label.text = "F3: Reacciones ON/OFF  •  F4: Tabla Periódica (118)  •  Tab: Volar  •  Y: Fijar cursor  •  Shift+Clic: Interruptor/Girar  •  H: Térmica  •  F9: Foto"
 	help_label.add_theme_font_size_override("font_size", 10)
 	help_label.add_theme_color_override("font_color", Color(0.82, 0.87, 0.95, 0.92))
 	help_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -578,6 +643,62 @@ func _build_ui() -> void:
 	_build_creations_modal(root)
 	_build_stamps_modal(root)
 	_build_missions_modal(root)
+	_build_ptable_modal(root)
+
+
+func _normalize_search(s: String) -> String:
+	var out: String = s.strip_edges().to_lower()
+	out = out.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u").replace("ñ", "n")
+	return out
+
+
+func _on_search_changed(query: String) -> void:
+	for b in _search_chem_buttons:
+		b.queue_free()
+	_search_chem_buttons.clear()
+
+	var q: String = _normalize_search(query)
+	if q.is_empty():
+		_apply_palette_filter(_active_palette_filter)
+		return
+
+	# Filtrar materiales clásicos del sandbox
+	for elem_id in _element_buttons:
+		var btn: Button = _element_buttons[elem_id]
+		var ename: String = _normalize_search(str(Elements.DATA[elem_id]["name"]))
+		var ekey: String = str(Elements.DATA[elem_id]["key"]).to_lower()
+		btn.visible = ename.contains(q) or (not ekey.is_empty() and ekey == q)
+
+	# Añadir coincidencias de los 118 elementos de la Tabla Periódica directamente al buscador!
+	var shown: int = 0
+	for z in range(1, PeriodicTable.MAX_Z + 1):
+		var sym: String = PeriodicTable.get_symbol(z).to_lower()
+		var cname: String = _normalize_search(PeriodicTable.get_name(z))
+		var z_str: String = str(z)
+		if cname.contains(q) or sym == q or sym.begins_with(q) or z_str == q:
+			var chem_id: int = PeriodicTable.z_to_id(z)
+			var btn := Button.new()
+			btn.custom_minimum_size = Vector2(122, 26)
+			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn.text = "   %s-%d %s" % [PeriodicTable.get_symbol(z), z, PeriodicTable.get_name(z)]
+			btn.add_theme_font_size_override("font_size", 10)
+			btn.focus_mode = Control.FOCUS_NONE
+			btn.pressed.connect(func() -> void:
+				if _world != null: _world.set_element(chem_id)
+			)
+
+			var swatch := ColorRect.new()
+			swatch.color = PeriodicTable.get_color(z, 0)
+			swatch.position = Vector2(5, 6)
+			swatch.size = Vector2(11, 14)
+			swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn.add_child(swatch)
+
+			_elem_grid.add_child(btn)
+			_search_chem_buttons.append(btn)
+			shown += 1
+			if shown >= 24:
+				break
 
 
 func _apply_palette_filter(filter_id: String) -> void:
@@ -1134,6 +1255,7 @@ func _set_photo_mode(enabled: bool) -> void:
 		_set_creations_open(false)
 		_set_stamps_open(false)
 		_set_missions_open(false)
+		_set_ptable_open(false)
 
 
 func _capture_thumbnail_b64() -> String:
@@ -1547,6 +1669,7 @@ func _set_creations_open(open: bool) -> void:
 	if open:
 		_set_stamps_open(false)
 		_set_missions_open(false)
+		_set_ptable_open(false)
 		if _world != null and _save_name_input != null:
 			_save_name_input.text = _world.current_project_name
 			if _author_input != null:
@@ -1561,6 +1684,7 @@ func _set_stamps_open(open: bool) -> void:
 	if open:
 		_set_creations_open(false)
 		_set_missions_open(false)
+		_set_ptable_open(false)
 		_refresh_stamps_list()
 		if not _api_origin.is_empty(): _fetch_server_stamps()
 
@@ -1571,7 +1695,167 @@ func _set_missions_open(open: bool) -> void:
 	if open:
 		_set_creations_open(false)
 		_set_stamps_open(false)
+		_set_ptable_open(false)
 		_refresh_missions_list()
+
+
+func _set_ptable_open(open: bool) -> void:
+	if _ptable_overlay == null: return
+	_ptable_overlay.visible = open
+	if open:
+		_set_creations_open(false)
+		_set_stamps_open(false)
+		_set_missions_open(false)
+		if _ptable_search != null:
+			_ptable_search.text = ""
+			_on_ptable_search_changed("")
+
+
+func _build_ptable_modal(root: Control) -> void:
+	_ptable_overlay = ColorRect.new()
+	_ptable_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ptable_overlay.color = Color(0.02, 0.03, 0.06, 0.84)
+	_ptable_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_ptable_overlay.visible = false
+	root.add_child(_ptable_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ptable_overlay.add_child(center)
+
+	var modal := PanelContainer.new()
+	modal.custom_minimum_size = Vector2(1120, 620)
+	modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.98), Color(0.58, 0.48, 0.98, 0.90)))
+	center.add_child(modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	modal.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 10)
+	vbox.add_child(header)
+
+	var mtitle := Label.new()
+	mtitle.text = "Tabla Periódica Interactiva (118 Elementos Reales)"
+	mtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mtitle.add_theme_font_size_override("font_size", 17)
+	mtitle.add_theme_color_override("font_color", Color(0.84, 0.76, 1.0, 1.0))
+	header.add_child(mtitle)
+
+	_ptable_search = LineEdit.new()
+	_ptable_search.custom_minimum_size = Vector2(260, 0)
+	_ptable_search.placeholder_text = "Buscar (Uranio, Au, Na, 92...)"
+	_ptable_search.clear_button_enabled = true
+	_ptable_search.text_changed.connect(_on_ptable_search_changed)
+	header.add_child(_ptable_search)
+
+	var close_btn := Button.new()
+	close_btn.text = "Cerrar [Esc / F4]"
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.pressed.connect(func() -> void: _set_ptable_open(false))
+	header.add_child(close_btn)
+
+	# Panel de información en vivo del elemento bajo el cursor
+	var info_panel := PanelContainer.new()
+	info_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.12, 0.14, 0.22, 0.95), Color(0.38, 0.50, 0.78, 0.65)))
+	vbox.add_child(info_panel)
+
+	_ptable_info_label = Label.new()
+	_ptable_info_label.text = "Pasa el ratón por cualquier elemento para ver sus propiedades y haz clic para pintar con él en 3D."
+	_ptable_info_label.add_theme_font_size_override("font_size", 12)
+	_ptable_info_label.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0, 1.0))
+	info_panel.add_child(_ptable_info_label)
+
+	# Cuadrícula 18 columnas × 9 filas (7 periodos + Lantánidos en fila 8 + Actínidos en fila 9)
+	var grid_map: Dictionary = {}
+	for z in range(1, PeriodicTable.MAX_Z + 1):
+		var key: String = "%d_%d" % [PeriodicTable.get_row(z), PeriodicTable.get_col(z)]
+		grid_map[key] = z
+
+	var pgrid := GridContainer.new()
+	pgrid.columns = 18
+	pgrid.add_theme_constant_override("h_separation", 3)
+	pgrid.add_theme_constant_override("v_separation", 3)
+	vbox.add_child(pgrid)
+
+	var state_names: Array[String] = ["Sólido", "Líquido", "Gas"]
+	for row in range(1, 10):
+		for col in range(1, 19):
+			var key: String = "%d_%d" % [row, col]
+			if grid_map.has(key):
+				var z: int = int(grid_map[key])
+				var sym: String = PeriodicTable.get_symbol(z)
+				var fam: int = PeriodicTable.get_family(z)
+				var fcol: Color = PeriodicTable.FAMILY_COLORS[fam]
+				var btn := Button.new()
+				btn.custom_minimum_size = Vector2(56, 44)
+				btn.text = "%d\n%s" % [z, sym]
+				btn.add_theme_font_size_override("font_size", 11)
+				btn.focus_mode = Control.FOCUS_NONE
+				var bg := Color(fcol.r * 0.34, fcol.g * 0.34, fcol.b * 0.34, 0.95)
+				var bd := Color(fcol.r, fcol.g, fcol.b, 0.90)
+				btn.add_theme_stylebox_override("normal", _make_accent_style(bg, bd))
+				btn.add_theme_stylebox_override("hover", _make_accent_style(Color(fcol.r * 0.55, fcol.g * 0.55, fcol.b * 0.55, 1.0), Color.WHITE))
+				var chem_id: int = PeriodicTable.z_to_id(z)
+				btn.pressed.connect(func() -> void:
+					if _world != null:
+						_world.set_element(chem_id)
+					_set_ptable_open(false)
+					_show_toast("Elemento elegido: %s" % Elements.get_element_name(chem_id))
+				)
+				btn.mouse_entered.connect(func() -> void:
+					if _ptable_info_label != null:
+						_ptable_info_label.text = "[%d] %s (%s)  •  %s  •  %s  •  Fusión: %d °C  —  %s" % [
+							z, PeriodicTable.get_name(z), sym,
+							PeriodicTable.FAMILY_NAMES[fam],
+							state_names[PeriodicTable.get_state(z)],
+							int(PeriodicTable.get_melting_point(z)),
+							PeriodicTable.get_behavior_hint(z),
+						]
+				)
+				pgrid.add_child(btn)
+				_ptable_buttons[z] = btn
+			else:
+				var spacer := Control.new()
+				spacer.custom_minimum_size = Vector2(56, 44)
+				if row == 8 and col == 3:
+					var lbl := Label.new()
+					lbl.text = "57-71"
+					lbl.add_theme_font_size_override("font_size", 10)
+					lbl.add_theme_color_override("font_color", Color(0.84, 0.50, 0.76, 0.9))
+					spacer.add_child(lbl)
+				elif row == 9 and col == 3:
+					var lbl := Label.new()
+					lbl.text = "89-103"
+					lbl.add_theme_font_size_override("font_size", 10)
+					lbl.add_theme_color_override("font_color", Color(0.32, 0.88, 0.38, 0.9))
+					spacer.add_child(lbl)
+				pgrid.add_child(spacer)
+
+	# Leyenda de familias abajo
+	var leg_row := HBoxContainer.new()
+	leg_row.add_theme_constant_override("separation", 10)
+	vbox.add_child(leg_row)
+	for fam_i in range(PeriodicTable.FAMILY_NAMES.size()):
+		var fl := Label.new()
+		fl.text = "■ " + PeriodicTable.FAMILY_NAMES[fam_i]
+		fl.add_theme_font_size_override("font_size", 10)
+		fl.add_theme_color_override("font_color", PeriodicTable.FAMILY_COLORS[fam_i])
+		leg_row.add_child(fl)
+
+
+func _on_ptable_search_changed(query: String) -> void:
+	var q: String = _normalize_search(query)
+	for z in _ptable_buttons:
+		var btn: Button = _ptable_buttons[z]
+		if q.is_empty():
+			btn.modulate = Color(1, 1, 1, 1)
+		else:
+			var sym: String = PeriodicTable.get_symbol(z).to_lower()
+			var cname: String = _normalize_search(PeriodicTable.get_name(z))
+			var matches: bool = cname.contains(q) or sym == q or sym.begins_with(q) or str(z) == q
+			btn.modulate = Color(1.2, 1.2, 1.2, 1.0) if matches else Color(0.28, 0.28, 0.32, 0.45)
 
 
 func _fetch_server_list() -> void:
@@ -1952,6 +2236,19 @@ func _on_project_changed(project_name: String, status_message: String) -> void:
 
 func _on_element_changed(element_id: int) -> void:
 	for id in _element_buttons: _style_active_btn(_element_buttons[id], id == element_id)
+	if _active_elem_label != null:
+		_active_elem_label.text = Elements.get_element_name(element_id)
+	if _active_elem_swatch != null:
+		_active_elem_swatch.color = Elements.get_color(element_id, 128)
+
+
+func _on_reactions_enabled_changed(enabled: bool) -> void:
+	if _reactions_button != null:
+		_reactions_button.text = "Reacc. [F3]: ON" if enabled else "Reacc. [F3]: OFF"
+		if enabled:
+			_reactions_button.add_theme_stylebox_override("normal", _make_accent_style(Color(0.14, 0.42, 0.24, 0.95), Color(0.32, 0.85, 0.48, 1.0)))
+		else:
+			_reactions_button.add_theme_stylebox_override("normal", _make_accent_style(Color(0.56, 0.16, 0.16, 0.96), Color(1.0, 0.42, 0.35, 1.0)))
 
 
 func _on_tool_mode_changed(mode: int) -> void:

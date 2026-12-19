@@ -326,15 +326,29 @@ const DIR_6: Array[Vector3i] = [
 const NOTE_NAMES: Array[String] = ["Do", "Re", "Mi", "Fa", "Sol", "La", "Si", "Do+"]
 
 
+static func is_valid_id(element_id: int) -> bool:
+	return DATA.has(element_id) or PeriodicTable.is_chem_id(element_id)
+
+
 static func get_default_temp(element_id: int) -> float:
+	if PeriodicTable.is_chem_id(element_id):
+		var z: int = PeriodicTable.id_to_z(element_id)
+		if PeriodicTable.is_radioactive(z):
+			return 65.0
+		return AMBIENT_TEMP
 	return float(DATA.get(element_id, DATA[EMPTY]).get("default_temp", AMBIENT_TEMP))
 
 
 static func get_conductivity(element_id: int) -> float:
+	if PeriodicTable.is_chem_id(element_id):
+		var z: int = PeriodicTable.id_to_z(element_id)
+		return 0.55 if PeriodicTable.is_conductive_metal(z) else 0.14
 	return float(DATA.get(element_id, DATA[EMPTY]).get("conductivity", 0.1))
 
 
 static func is_magnetic(element_id: int) -> bool:
+	if PeriodicTable.is_chem_id(element_id):
+		return PeriodicTable.is_ferromagnetic(PeriodicTable.id_to_z(element_id))
 	return bool(DATA.get(element_id, DATA[EMPTY]).get("magnetic", false))
 
 
@@ -359,6 +373,20 @@ static func get_thermal_color(temp_c: float) -> Color:
 
 
 static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> Color:
+	if PeriodicTable.is_chem_id(element_id):
+		var z: int = PeriodicTable.id_to_z(element_id)
+		var base_c: Color = PeriodicTable.get_color(z, aux)
+		var off_c: float = (float(seed_byte) / 255.0 * 2.0 - 1.0) * 0.05
+		var c := Color(
+			clampf(base_c.r + off_c, 0.0, 1.0),
+			clampf(base_c.g + off_c, 0.0, 1.0),
+			clampf(base_c.b + off_c, 0.0, 1.0),
+			1.0
+		)
+		if temp_c > 450.0 and not PeriodicTable.is_radioactive(z):
+			c = c.lerp(Color(1.0, 0.32, 0.06, 1.0), clampf((temp_c - 450.0) / 900.0, 0.0, 0.75))
+		return c
+
 	var info: Dictionary = DATA.get(element_id, DATA[EMPTY])
 	var base: Color = info["color"]
 	var variation: float = info["variation"]
@@ -415,6 +443,12 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 
 
 static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> bool:
+	if PeriodicTable.is_chem_id(element_id):
+		var z: int = PeriodicTable.id_to_z(element_id)
+		if PeriodicTable.is_radioactive(z): return true
+		if PeriodicTable.get_family(z) == PeriodicTable.FAM_NOBLE and aux > 0: return true
+		if PeriodicTable.is_conductive_metal(z) and aux >= 4: return true
+		return temp_c > 650.0
 	if element_id == METAL and aux >= 4: return true
 	if element_id == SWITCH and aux >= 1: return true
 	if element_id == LED and aux > 0: return true
@@ -426,20 +460,35 @@ static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_T
 
 
 static func is_translucent(element_id: int) -> bool:
+	if PeriodicTable.is_chem_id(element_id):
+		return false
 	return DATA.get(element_id, DATA[EMPTY])["translucent"]
 
 
 static func is_flammable(element_id: int) -> bool:
+	if PeriodicTable.is_chem_id(element_id):
+		var z: int = PeriodicTable.id_to_z(element_id)
+		return z == 1 or z == 12 or z == 15 or z == 16 or PeriodicTable.get_family(z) == PeriodicTable.FAM_ALKALI
 	return DATA.get(element_id, DATA[EMPTY])["flammable"]
 
 
 static func is_explosive(element_id: int) -> bool:
+	if PeriodicTable.is_chem_id(element_id):
+		var z: int = PeriodicTable.id_to_z(element_id)
+		return z == 1 or z == 19 or z == 37 or z == 55 or z == 87
 	return DATA.get(element_id, DATA[EMPTY])["explosive"]
 
 
 static func is_acid_proof(element_id: int) -> bool:
+	if PeriodicTable.is_chem_id(element_id):
+		var z: int = PeriodicTable.id_to_z(element_id)
+		var fam: int = PeriodicTable.get_family(z)
+		return z == 6 or z == 77 or z == 78 or z == 79 or fam == PeriodicTable.FAM_NOBLE or fam == PeriodicTable.FAM_HALOGEN
 	return DATA.get(element_id, DATA[EMPTY])["acid_proof"]
 
 
 static func get_element_name(element_id: int) -> String:
+	if PeriodicTable.is_chem_id(element_id):
+		var z: int = PeriodicTable.id_to_z(element_id)
+		return "%s (%s-%d)" % [PeriodicTable.get_name(z), PeriodicTable.get_symbol(z), z]
 	return DATA.get(element_id, DATA[EMPTY])["name"]
