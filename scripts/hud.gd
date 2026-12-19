@@ -1,52 +1,99 @@
 extends CanvasLayer
 
-## Interfaz HUD amigable en español para "xtoxicojr powder project".
-## Incluye paleta de elementos, herramientas y gestor completo de creaciones
-## (Nuevo/Plantillas, Guardar, Cargar, Borrar y Reiniciar).
+## Interfaz HUD v0.3 para "xtoxicojr powder project".
+## Paleta completa de 19 elementos + borrador, Modo Noche, Cámara lenta,
+## Pincel Esfera/Cubo, Corte Rayos X, Deshacer, Sonido y Galería compartida en servidor.
 
 @export var world_path: NodePath = ^"../VoxelWorld"
 
 var _world: VoxelWorld
 var _element_buttons: Dictionary = {}
+var _speed_buttons: Dictionary = {}
 var _project_label: Label
 var _stats_label: Label
 var _brush_label: Label
 var _brush_slider: HSlider
+var _shape_button: Button
 var _mode_button: Button
 var _height_label: Label
 var _height_slider: HSlider
+var _slice_label: Label
+var _slice_slider: HSlider
 var _pause_button: Button
+var _night_button: Button
+var _sound_button: Button
 
-# Gestor de creaciones (modal)
+# Gestor de creaciones (modal) + sincronización HTTP con servidor
 var _creations_overlay: ColorRect
 var _save_name_input: LineEdit
 var _saved_list_vbox: VBoxContainer
+var _sync_status_label: Label
 var _toast_panel: PanelContainer
 var _toast_label: Label
 var _toast_timer: float = 0.0
+
+var _api_base: String = ""
+var _http_list: HTTPRequest
+var _http_action: HTTPRequest
+var _http_action_kind: String = ""
+var _server_items: Array[Dictionary] = []
 
 var _voxel_count: int = 0
 
 
 func _ready() -> void:
 	_world = get_node_or_null(world_path) as VoxelWorld
+	_api_base = _detect_api_base()
+	_setup_http()
 	_build_ui()
 
 	if _world != null:
 		_world.stats_changed.connect(_on_stats_changed)
 		_world.element_changed.connect(_on_element_changed)
 		_world.brush_size_changed.connect(_on_brush_size_changed)
+		_world.brush_shape_changed.connect(_on_brush_shape_changed)
 		_world.paused_changed.connect(_on_paused_changed)
+		_world.sim_speed_changed.connect(_on_sim_speed_changed)
 		_world.paint_mode_changed.connect(_on_paint_mode_changed)
 		_world.drop_height_changed.connect(_on_drop_height_changed)
+		_world.slice_y_changed.connect(_on_slice_y_changed)
+		_world.night_mode_changed.connect(_on_night_mode_changed)
+		_world.sound_enabled_changed.connect(_on_sound_enabled_changed)
 		_world.project_changed.connect(_on_project_changed)
 
 		_on_element_changed(_world.current_element)
 		_on_brush_size_changed(_world.brush_radius)
+		_on_brush_shape_changed(_world.brush_shape)
 		_on_paused_changed(_world.is_paused)
+		_on_sim_speed_changed(_world.sim_speed)
 		_on_paint_mode_changed(_world.paint_mode)
 		_on_drop_height_changed(_world.drop_height)
+		_on_slice_y_changed(_world.slice_y)
+		_on_night_mode_changed(_world.night_mode)
+		_on_sound_enabled_changed(_world.is_sound_enabled())
 		_on_project_changed(_world.current_project_name, "")
+
+
+func _detect_api_base() -> String:
+	if OS.has_feature("web"):
+		var origin: Variant = JavaScriptBridge.eval("window.location.origin", true)
+		if origin is String and not origin.is_empty():
+			return origin + "/api/creations"
+	return ""
+
+
+func _setup_http() -> void:
+	_http_list = HTTPRequest.new()
+	_http_list.name = "HttpList"
+	_http_list.timeout = 8.0
+	_http_list.request_completed.connect(_on_http_list_completed)
+	add_child(_http_list)
+
+	_http_action = HTTPRequest.new()
+	_http_action.name = "HttpAction"
+	_http_action.timeout = 10.0
+	_http_action.request_completed.connect(_on_http_action_completed)
+	add_child(_http_action)
 
 
 func _process(delta: float) -> void:
@@ -73,10 +120,10 @@ func _make_panel_style(
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(10)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
 	return sb
 
 
@@ -86,10 +133,10 @@ func _make_accent_button_style(bg: Color, border: Color) -> StyleBoxFlat:
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 10
-	sb.content_margin_right = 10
-	sb.content_margin_top = 6
-	sb.content_margin_bottom = 6
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
 	return sb
 
 
@@ -101,27 +148,28 @@ func _build_ui() -> void:
 	add_child(root)
 
 	# ==========================================================================
-	# Panel izquierdo: Título, escena actual y paleta de elementos (2 columnas)
+	# Panel izquierdo: Título, escena actual y paleta completa (20 botones)
 	# ==========================================================================
 	var left_panel := PanelContainer.new()
-	left_panel.position = Vector2(16, 16)
+	left_panel.position = Vector2(14, 14)
+	left_panel.custom_minimum_size = Vector2(266, 0)
 	left_panel.add_theme_stylebox_override("panel", _make_panel_style())
 	left_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(left_panel)
 
 	var left_vbox := VBoxContainer.new()
-	left_vbox.add_theme_constant_override("separation", 6)
+	left_vbox.add_theme_constant_override("separation", 5)
 	left_panel.add_child(left_vbox)
 
 	var title := Label.new()
 	title.text = "xtoxicojr powder project"
-	title.add_theme_font_size_override("font_size", 17)
+	title.add_theme_font_size_override("font_size", 16)
 	title.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42, 1.0))
 	left_vbox.add_child(title)
 
 	_project_label = Label.new()
 	_project_label.text = "Escena: Bandeja de prueba"
-	_project_label.add_theme_font_size_override("font_size", 12)
+	_project_label.add_theme_font_size_override("font_size", 11)
 	_project_label.add_theme_color_override("font_color", Color(0.62, 0.88, 1.0, 1.0))
 	left_vbox.add_child(_project_label)
 
@@ -133,25 +181,19 @@ func _build_ui() -> void:
 
 	left_vbox.add_child(HSeparator.new())
 
-	var palette_title := Label.new()
-	palette_title.text = "Elementos"
-	palette_title.add_theme_font_size_override("font_size", 13)
-	palette_title.add_theme_color_override("font_color", Color(0.85, 0.89, 0.96, 1.0))
-	left_vbox.add_child(palette_title)
-
 	var elem_grid := GridContainer.new()
 	elem_grid.columns = 2
-	elem_grid.add_theme_constant_override("h_separation", 6)
-	elem_grid.add_theme_constant_override("v_separation", 6)
+	elem_grid.add_theme_constant_override("h_separation", 5)
+	elem_grid.add_theme_constant_override("v_separation", 4)
 	left_vbox.add_child(elem_grid)
 
 	for elem_id in Elements.PALETTE_ORDER:
 		var info: Dictionary = Elements.DATA[elem_id]
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(126, 32)
+		btn.custom_minimum_size = Vector2(120, 28)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.text = "    [%s] %s" % [info["key"], info["name"]]
-		btn.add_theme_font_size_override("font_size", 12)
+		btn.text = "   [%s] %s" % [info["key"], info["name"]]
+		btn.add_theme_font_size_override("font_size", 11)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.pressed.connect(func() -> void:
 			if _world != null:
@@ -159,9 +201,10 @@ func _build_ui() -> void:
 		)
 
 		var swatch := ColorRect.new()
-		swatch.color = info["color"]
-		swatch.position = Vector2(7, 7)
-		swatch.size = Vector2(16, 18)
+		var sw_col: Color = info["color"]
+		swatch.color = Color(sw_col.r, sw_col.g, sw_col.b, maxf(sw_col.a, 0.65))
+		swatch.position = Vector2(6, 6)
+		swatch.size = Vector2(13, 16)
 		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(swatch)
 
@@ -169,25 +212,25 @@ func _build_ui() -> void:
 		_element_buttons[elem_id] = btn
 
 	# ==========================================================================
-	# Panel superior derecho: Creaciones, Reinicio y Herramientas
+	# Panel superior derecho: Creaciones, Herramientas 3D, Rayos X y Velocidad
 	# ==========================================================================
 	var right_panel := PanelContainer.new()
 	right_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	right_panel.offset_left = -274
-	right_panel.offset_top = 16
-	right_panel.offset_right = -16
-	right_panel.offset_bottom = 350
+	right_panel.offset_left = -282
+	right_panel.offset_top = 14
+	right_panel.offset_right = -14
+	right_panel.offset_bottom = 472
 	right_panel.add_theme_stylebox_override("panel", _make_panel_style())
 	right_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(right_panel)
 
 	var right_vbox := VBoxContainer.new()
-	right_vbox.add_theme_constant_override("separation", 7)
+	right_vbox.add_theme_constant_override("separation", 6)
 	right_panel.add_child(right_vbox)
 
-	# Botón principal de Creaciones (Nuevo / Guardar / Cargar)
 	var creations_btn := Button.new()
 	creations_btn.text = "Creaciones (Nuevo / Guardar / Cargar)"
+	creations_btn.add_theme_font_size_override("font_size", 12)
 	creations_btn.focus_mode = Control.FOCUS_NONE
 	creations_btn.add_theme_stylebox_override(
 		"normal",
@@ -202,38 +245,92 @@ func _build_ui() -> void:
 	)
 	right_vbox.add_child(creations_btn)
 
-	# Fila rápida de Reiniciar / Fijar punto de reinicio
-	var snap_row := HBoxContainer.new()
-	snap_row.add_theme_constant_override("separation", 6)
-	right_vbox.add_child(snap_row)
+	# Fila: Reiniciar | Deshacer
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 5)
+	right_vbox.add_child(row1)
 
 	var reset_btn := Button.new()
 	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	reset_btn.text = "Reiniciar [F2]"
-	reset_btn.tooltip_text = "Devuelve la escena al último punto guardado"
+	reset_btn.add_theme_font_size_override("font_size", 11)
 	reset_btn.focus_mode = Control.FOCUS_NONE
 	reset_btn.pressed.connect(func() -> void:
 		if _world != null:
 			_world.reset_to_snapshot()
 	)
-	snap_row.add_child(reset_btn)
+	row1.add_child(reset_btn)
+
+	var undo_btn := Button.new()
+	undo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	undo_btn.text = "Deshacer [Ctrl+Z]"
+	undo_btn.add_theme_font_size_override("font_size", 11)
+	undo_btn.focus_mode = Control.FOCUS_NONE
+	undo_btn.pressed.connect(func() -> void:
+		if _world != null:
+			_world.undo()
+	)
+	row1.add_child(undo_btn)
+
+	# Fila: Fijar inicio | Modo Noche
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 5)
+	right_vbox.add_child(row2)
 
 	var checkpoint_btn := Button.new()
 	checkpoint_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	checkpoint_btn.text = "Fijar inicio"
-	checkpoint_btn.tooltip_text = "Guarda este instante para volver con Reiniciar"
+	checkpoint_btn.add_theme_font_size_override("font_size", 11)
 	checkpoint_btn.focus_mode = Control.FOCUS_NONE
 	checkpoint_btn.pressed.connect(func() -> void:
 		if _world != null:
 			_world.save_snapshot("Punto de reinicio actualizado")
 	)
-	snap_row.add_child(checkpoint_btn)
+	row2.add_child(checkpoint_btn)
+
+	_night_button = Button.new()
+	_night_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_night_button.text = "Día / Noche [L]"
+	_night_button.add_theme_font_size_override("font_size", 11)
+	_night_button.focus_mode = Control.FOCUS_NONE
+	_night_button.pressed.connect(func() -> void:
+		if _world != null:
+			_world.toggle_night_mode()
+	)
+	row2.add_child(_night_button)
+
+	# Fila: Forma pincel | Sonido
+	var row3 := HBoxContainer.new()
+	row3.add_theme_constant_override("separation", 5)
+	right_vbox.add_child(row3)
+
+	_shape_button = Button.new()
+	_shape_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shape_button.text = "Pincel: Esfera [F]"
+	_shape_button.add_theme_font_size_override("font_size", 11)
+	_shape_button.focus_mode = Control.FOCUS_NONE
+	_shape_button.pressed.connect(func() -> void:
+		if _world != null:
+			_world.toggle_brush_shape()
+	)
+	row3.add_child(_shape_button)
+
+	_sound_button = Button.new()
+	_sound_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sound_button.text = "Sonido: ON"
+	_sound_button.add_theme_font_size_override("font_size", 11)
+	_sound_button.focus_mode = Control.FOCUS_NONE
+	_sound_button.pressed.connect(func() -> void:
+		if _world != null:
+			_world.toggle_sound()
+	)
+	row3.add_child(_sound_button)
 
 	right_vbox.add_child(HSeparator.new())
 
 	_brush_label = Label.new()
 	_brush_label.text = "Tamaño pincel: 2 ([ / ])"
-	_brush_label.add_theme_font_size_override("font_size", 12)
+	_brush_label.add_theme_font_size_override("font_size", 11)
 	right_vbox.add_child(_brush_label)
 
 	_brush_slider = HSlider.new()
@@ -250,6 +347,7 @@ func _build_ui() -> void:
 
 	_mode_button = Button.new()
 	_mode_button.text = "Modo: Superficie [M]"
+	_mode_button.add_theme_font_size_override("font_size", 11)
 	_mode_button.focus_mode = Control.FOCUS_NONE
 	_mode_button.pressed.connect(func() -> void:
 		if _world != null:
@@ -259,7 +357,7 @@ func _build_ui() -> void:
 
 	_height_label = Label.new()
 	_height_label.text = "Altura grifo (Q/E): 24"
-	_height_label.add_theme_font_size_override("font_size", 12)
+	_height_label.add_theme_font_size_override("font_size", 11)
 	right_vbox.add_child(_height_label)
 
 	_height_slider = HSlider.new()
@@ -274,15 +372,52 @@ func _build_ui() -> void:
 	)
 	right_vbox.add_child(_height_slider)
 
+	# Corte Rayos X (Y) para pintar dentro de edificios/volcanes
+	_slice_label = Label.new()
+	_slice_label.text = "Corte Rayos X (altura): 32 / 32"
+	_slice_label.add_theme_font_size_override("font_size", 11)
+	right_vbox.add_child(_slice_label)
+
+	_slice_slider = HSlider.new()
+	_slice_slider.min_value = 1
+	_slice_slider.max_value = 32
+	_slice_slider.step = 1
+	_slice_slider.value = 32
+	_slice_slider.focus_mode = Control.FOCUS_NONE
+	_slice_slider.value_changed.connect(func(v: float) -> void:
+		if _world != null:
+			_world.set_slice_y(int(v))
+	)
+	right_vbox.add_child(_slice_slider)
+
 	right_vbox.add_child(HSeparator.new())
 
+	# Velocidad (Cámara lenta 0.25x / 1x / 2x)
+	var speed_row := HBoxContainer.new()
+	speed_row.add_theme_constant_override("separation", 4)
+	right_vbox.add_child(speed_row)
+
+	for spd in [0.25, 1.0, 2.0]:
+		var sbtn := Button.new()
+		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbtn.text = "Lento 0.25×" if spd < 0.5 else ("Normal 1×" if spd == 1.0 else "Rápido 2×")
+		sbtn.add_theme_font_size_override("font_size", 11)
+		sbtn.focus_mode = Control.FOCUS_NONE
+		sbtn.pressed.connect(func() -> void:
+			if _world != null:
+				_world.set_sim_speed(spd)
+		)
+		speed_row.add_child(sbtn)
+		_speed_buttons[spd] = sbtn
+
 	var sim_row := HBoxContainer.new()
-	sim_row.add_theme_constant_override("separation", 6)
+	sim_row.add_theme_constant_override("separation", 5)
 	right_vbox.add_child(sim_row)
 
 	_pause_button = Button.new()
 	_pause_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pause_button.text = "Pausar [Esp]"
+	_pause_button.add_theme_font_size_override("font_size", 11)
 	_pause_button.focus_mode = Control.FOCUS_NONE
 	_pause_button.pressed.connect(func() -> void:
 		if _world != null:
@@ -293,22 +428,23 @@ func _build_ui() -> void:
 	var clear_btn := Button.new()
 	clear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	clear_btn.text = "Limpiar [C]"
+	clear_btn.add_theme_font_size_override("font_size", 11)
 	clear_btn.focus_mode = Control.FOCUS_NONE
 	clear_btn.pressed.connect(func() -> void:
 		if _world != null:
-			_world.clear_world()
+			_world.clear_world(true)
 	)
 	sim_row.add_child(clear_btn)
 
 	# ==========================================================================
-	# Notificación superior central (Toast)
+	# Toast superior central
 	# ==========================================================================
 	_toast_panel = PanelContainer.new()
 	_toast_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_toast_panel.offset_left = -180
-	_toast_panel.offset_right = 180
-	_toast_panel.offset_top = 18
-	_toast_panel.offset_bottom = 52
+	_toast_panel.offset_left = -190
+	_toast_panel.offset_right = 190
+	_toast_panel.offset_top = 16
+	_toast_panel.offset_bottom = 48
 	_toast_panel.add_theme_stylebox_override(
 		"panel",
 		_make_panel_style(Color(0.11, 0.24, 0.18, 0.92), Color(0.32, 0.82, 0.56, 0.90))
@@ -319,7 +455,7 @@ func _build_ui() -> void:
 
 	_toast_label = Label.new()
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast_label.add_theme_font_size_override("font_size", 13)
+	_toast_label.add_theme_font_size_override("font_size", 12)
 	_toast_label.add_theme_color_override("font_color", Color(0.88, 1.0, 0.93, 1.0))
 	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_panel.add_child(_toast_label)
@@ -329,25 +465,22 @@ func _build_ui() -> void:
 	# ==========================================================================
 	var bottom_panel := PanelContainer.new()
 	bottom_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_panel.offset_left = -430
-	bottom_panel.offset_right = 430
-	bottom_panel.offset_top = -44
-	bottom_panel.offset_bottom = -10
+	bottom_panel.offset_left = -450
+	bottom_panel.offset_right = 450
+	bottom_panel.offset_top = -40
+	bottom_panel.offset_bottom = -8
 	bottom_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.14, 0.78)))
 	bottom_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bottom_panel)
 
 	var help_label := Label.new()
 	help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help_label.text = "Clic Izq: Pintar  •  Clic Der / WASD: Girar  •  Rueda: Zoom  •  1-9/P/0: Elementos  •  F2: Reiniciar  •  Ctrl+S: Guardar  •  M: Grifo"
-	help_label.add_theme_font_size_override("font_size", 12)
+	help_label.text = "Clic Izq: Pintar  •  Clic Der/WASD: Girar  •  Rueda: Zoom  •  F: Esfera/Cubo  •  L: Noche  •  F2: Reiniciar  •  Ctrl+Z: Deshacer  •  M: Grifo"
+	help_label.add_theme_font_size_override("font_size", 11)
 	help_label.add_theme_color_override("font_color", Color(0.82, 0.87, 0.95, 0.92))
 	help_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom_panel.add_child(help_label)
 
-	# ==========================================================================
-	# Modal de Creaciones (Nuevo / Plantillas / Guardar / Cargar / Borrar)
-	# ==========================================================================
 	_build_creations_modal(root)
 
 
@@ -355,7 +488,7 @@ func _build_creations_modal(root: Control) -> void:
 	_creations_overlay = ColorRect.new()
 	_creations_overlay.name = "CreationsOverlay"
 	_creations_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_creations_overlay.color = Color(0.03, 0.04, 0.07, 0.72)
+	_creations_overlay.color = Color(0.03, 0.04, 0.07, 0.75)
 	_creations_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	_creations_overlay.visible = false
 	root.add_child(_creations_overlay)
@@ -365,7 +498,7 @@ func _build_creations_modal(root: Control) -> void:
 	_creations_overlay.add_child(center)
 
 	var modal := PanelContainer.new()
-	modal.custom_minimum_size = Vector2(620, 520)
+	modal.custom_minimum_size = Vector2(650, 560)
 	modal.add_theme_stylebox_override(
 		"panel",
 		_make_panel_style(Color(0.10, 0.12, 0.18, 0.98), Color(0.42, 0.62, 0.92, 0.85))
@@ -373,17 +506,16 @@ func _build_creations_modal(root: Control) -> void:
 	center.add_child(modal)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", 9)
 	modal.add_child(vbox)
 
-	# Cabecera del modal
 	var header := HBoxContainer.new()
 	vbox.add_child(header)
 
 	var mtitle := Label.new()
 	mtitle.text = "Gestor de Creaciones — xtoxicojr powder project"
 	mtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mtitle.add_theme_font_size_override("font_size", 17)
+	mtitle.add_theme_font_size_override("font_size", 16)
 	mtitle.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42, 1.0))
 	header.add_child(mtitle)
 
@@ -397,10 +529,10 @@ func _build_creations_modal(root: Control) -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	# Sección 1: Guardar creación actual
+	# Guardar creación actual
 	var save_lbl := Label.new()
-	save_lbl.text = "Guardar creación actual"
-	save_lbl.add_theme_font_size_override("font_size", 14)
+	save_lbl.text = "Guardar creación actual (sincronizada en casa)" if not _api_base.is_empty() else "Guardar creación actual"
+	save_lbl.add_theme_font_size_override("font_size", 13)
 	vbox.add_child(save_lbl)
 
 	var save_row := HBoxContainer.new()
@@ -428,16 +560,16 @@ func _build_creations_modal(root: Control) -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	# Sección 2: Crear nuevo desde plantilla
+	# Plantillas
 	var new_lbl := Label.new()
 	new_lbl.text = "Crear nuevo (Plantillas listas para jugar)"
-	new_lbl.add_theme_font_size_override("font_size", 14)
+	new_lbl.add_theme_font_size_override("font_size", 13)
 	vbox.add_child(new_lbl)
 
 	var tpl_grid := GridContainer.new()
-	tpl_grid.columns = 3
-	tpl_grid.add_theme_constant_override("h_separation", 8)
-	tpl_grid.add_theme_constant_override("v_separation", 8)
+	tpl_grid.columns = 4
+	tpl_grid.add_theme_constant_override("h_separation", 6)
+	tpl_grid.add_theme_constant_override("v_separation", 6)
 	vbox.add_child(tpl_grid)
 
 	for tpl in SaveManager.TEMPLATES:
@@ -446,6 +578,7 @@ func _build_creations_modal(root: Control) -> void:
 		tbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tbtn.text = tpl["name"]
 		tbtn.tooltip_text = tpl["description"]
+		tbtn.add_theme_font_size_override("font_size", 11)
 		tbtn.focus_mode = Control.FOCUS_NONE
 		tbtn.pressed.connect(func() -> void:
 			if _world != null:
@@ -456,15 +589,25 @@ func _build_creations_modal(root: Control) -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	# Sección 3: Lista de creaciones guardadas
+	# Cabecera de galería guardada
+	var list_hdr := HBoxContainer.new()
+	vbox.add_child(list_hdr)
+
 	var list_lbl := Label.new()
 	list_lbl.text = "Mis creaciones guardadas"
-	list_lbl.add_theme_font_size_override("font_size", 14)
-	vbox.add_child(list_lbl)
+	list_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_lbl.add_theme_font_size_override("font_size", 13)
+	list_hdr.add_child(list_lbl)
+
+	_sync_status_label = Label.new()
+	_sync_status_label.text = ""
+	_sync_status_label.add_theme_font_size_override("font_size", 11)
+	_sync_status_label.add_theme_color_override("font_color", Color(0.56, 0.86, 0.72, 1.0))
+	list_hdr.add_child(_sync_status_label)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(0, 210)
+	scroll.custom_minimum_size = Vector2(0, 220)
 	vbox.add_child(scroll)
 
 	_saved_list_vbox = VBoxContainer.new()
@@ -472,6 +615,10 @@ func _build_creations_modal(root: Control) -> void:
 	_saved_list_vbox.add_theme_constant_override("separation", 6)
 	scroll.add_child(_saved_list_vbox)
 
+
+# ==============================================================================
+# GALERÍA COMPARTIDA (Servidor + Local)
+# ==============================================================================
 
 func _set_creations_open(open: bool) -> void:
 	if _creations_overlay == null:
@@ -481,6 +628,35 @@ func _set_creations_open(open: bool) -> void:
 		if _world != null and _save_name_input != null:
 			_save_name_input.text = _world.current_project_name
 		_refresh_saved_list()
+		if not _api_base.is_empty():
+			_fetch_server_list()
+
+
+func _fetch_server_list() -> void:
+	if _api_base.is_empty() or _http_list == null:
+		return
+	_http_list.cancel_request()
+	if _sync_status_label != null:
+		_sync_status_label.text = "Sincronizando con servidor..."
+	_http_list.request(_api_base)
+
+
+func _on_http_list_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
+		var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if parsed is Array:
+			_server_items.clear()
+			for entry in parsed:
+				if entry is Dictionary:
+					var d: Dictionary = entry.duplicate()
+					d["source"] = "server"
+					_server_items.append(d)
+			if _sync_status_label != null:
+				_sync_status_label.text = "Galería de casa conectada (%d)" % _server_items.size()
+			_refresh_saved_list()
+			return
+	if _sync_status_label != null:
+		_sync_status_label.text = "Modo local (sin servidor)"
 
 
 func _on_save_pressed() -> void:
@@ -489,8 +665,54 @@ func _on_save_pressed() -> void:
 	var name_str: String = _save_name_input.text.strip_edges()
 	if name_str.is_empty():
 		name_str = "Mi creación"
-	_world.save_creation_as(name_str)
+	var res: Dictionary = _world.save_creation_as(name_str)
 	_refresh_saved_list()
+
+	if res.get("ok", false) and not _api_base.is_empty() and _http_action != null:
+		var payload: Dictionary = res["payload"]
+		_http_action.cancel_request()
+		_http_action_kind = "save"
+		var headers := PackedStringArray(["Content-Type: application/json"])
+		_http_action.request(_api_base, headers, HTTPClient.METHOD_POST, JSON.stringify(payload))
+
+
+func _load_from_server(file_id: String) -> void:
+	if _api_base.is_empty() or _http_action == null:
+		return
+	_http_action.cancel_request()
+	_http_action_kind = "load"
+	_show_toast("Cargando desde servidor...")
+	_http_action.request("%s/%s" % [_api_base, file_id])
+
+
+func _delete_from_server(file_id: String) -> void:
+	if _api_base.is_empty() or _http_action == null:
+		return
+	_http_action.cancel_request()
+	_http_action_kind = "delete"
+	_http_action.request("%s/%s" % [_api_base, file_id], PackedStringArray(), HTTPClient.METHOD_DELETE)
+
+
+func _on_http_action_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	var kind: String = _http_action_kind
+	_http_action_kind = ""
+	if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
+		if kind == "load":
+			_show_toast("No se pudo cargar del servidor")
+		return
+
+	if kind == "save":
+		_show_toast("Guardado en el servidor de casa")
+		_fetch_server_list()
+	elif kind == "delete":
+		_show_toast("Borrado del servidor")
+		_fetch_server_list()
+	elif kind == "load":
+		var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if parsed is Dictionary and _world != null:
+			var decoded: Dictionary = SaveManager.parse_payload(parsed)
+			if _world.apply_loaded_payload(decoded):
+				_set_creations_open(false)
 
 
 func _refresh_saved_list() -> void:
@@ -499,7 +721,20 @@ func _refresh_saved_list() -> void:
 	for child in _saved_list_vbox.get_children():
 		child.queue_free()
 
-	var items: Array[Dictionary] = SaveManager.list_creations()
+	# Combinar servidor + local (sin duplicar por id; prioridad servidor)
+	var by_id: Dictionary = {}
+	for item in SaveManager.list_creations():
+		by_id[item["id"]] = item
+	for sitem in _server_items:
+		by_id[sitem["id"]] = sitem
+
+	var items: Array[Dictionary] = []
+	for k in by_id.keys():
+		items.append(by_id[k])
+	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a.get("timestamp", 0)) > int(b.get("timestamp", 0))
+	)
+
 	if items.is_empty():
 		var empty_lbl := Label.new()
 		empty_lbl.text = "Todavía no hay creaciones guardadas. Escribe un nombre arriba y pulsa Guardar."
@@ -509,7 +744,8 @@ func _refresh_saved_list() -> void:
 		return
 
 	for item in items:
-		var fid: String = item["id"]
+		var fid: String = str(item["id"])
+		var src: String = str(item.get("source", "local"))
 		var row_panel := PanelContainer.new()
 		row_panel.add_theme_stylebox_override(
 			"panel",
@@ -526,12 +762,13 @@ func _refresh_saved_list() -> void:
 		row.add_child(info_vbox)
 
 		var name_lbl := Label.new()
-		name_lbl.text = item["name"]
-		name_lbl.add_theme_font_size_override("font_size", 14)
+		var badge: String = "  [Servidor]" if src == "server" else "  [Local]"
+		name_lbl.text = str(item["name"]) + badge
+		name_lbl.add_theme_font_size_override("font_size", 13)
 		info_vbox.add_child(name_lbl)
 
 		var meta_lbl := Label.new()
-		meta_lbl.text = "%d vóxeles  •  %s" % [int(item["voxel_count"]), item["updated_at"]]
+		meta_lbl.text = "%d vóxeles  •  %s" % [int(item.get("voxel_count", 0)), str(item.get("updated_at", ""))]
 		meta_lbl.add_theme_font_size_override("font_size", 11)
 		meta_lbl.add_theme_color_override("font_color", Color(0.66, 0.74, 0.86, 0.9))
 		info_vbox.add_child(meta_lbl)
@@ -540,7 +777,9 @@ func _refresh_saved_list() -> void:
 		load_btn.text = "Cargar"
 		load_btn.focus_mode = Control.FOCUS_NONE
 		load_btn.pressed.connect(func() -> void:
-			if _world != null and _world.load_saved_creation(fid):
+			if src == "server":
+				_load_from_server(fid)
+			elif _world != null and _world.load_saved_creation(fid):
 				_set_creations_open(false)
 		)
 		row.add_child(load_btn)
@@ -551,11 +790,18 @@ func _refresh_saved_list() -> void:
 		del_btn.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55, 1.0))
 		del_btn.pressed.connect(func() -> void:
 			SaveManager.delete_creation(fid)
-			_refresh_saved_list()
-			_show_toast("Creación borrada")
+			if src == "server":
+				_delete_from_server(fid)
+			else:
+				_refresh_saved_list()
+				_show_toast("Creación borrada")
 		)
 		row.add_child(del_btn)
 
+
+# ==============================================================================
+# CALLBACKS DE ESTADO
+# ==============================================================================
 
 func _show_toast(msg: String) -> void:
 	if msg.is_empty() or _toast_panel == null or _toast_label == null:
@@ -599,9 +845,26 @@ func _on_brush_size_changed(radius: int) -> void:
 		_brush_label.text = "Tamaño pincel: %d ([ / ])" % (radius + 1)
 
 
+func _on_brush_shape_changed(shape: int) -> void:
+	if _shape_button != null:
+		_shape_button.text = "Pincel: Cubo [F]" if shape == VoxelWorld.BRUSH_CUBE else "Pincel: Esfera [F]"
+
+
 func _on_paused_changed(paused: bool) -> void:
 	if _pause_button != null:
 		_pause_button.text = "Seguir [Esp]" if paused else "Pausar [Esp]"
+
+
+func _on_sim_speed_changed(speed: float) -> void:
+	for spd in _speed_buttons:
+		var btn: Button = _speed_buttons[spd]
+		if is_equal_approx(float(spd), speed):
+			btn.add_theme_stylebox_override(
+				"normal",
+				_make_accent_button_style(Color(0.22, 0.38, 0.62, 0.95), Color(0.98, 0.84, 0.42, 1.0))
+			)
+		else:
+			btn.remove_theme_stylebox_override("normal")
 
 
 func _on_paint_mode_changed(mode: int) -> void:
@@ -619,3 +882,20 @@ func _on_drop_height_changed(h: int) -> void:
 		_height_slider.set_value_no_signal(h)
 	if _height_label != null:
 		_height_label.text = "Altura grifo (Q/E): %d" % h
+
+
+func _on_slice_y_changed(slice: int) -> void:
+	if _slice_slider != null and int(_slice_slider.value) != slice:
+		_slice_slider.set_value_no_signal(slice)
+	if _slice_label != null:
+		_slice_label.text = "Corte Rayos X (altura): %d / 32" % slice
+
+
+func _on_night_mode_changed(is_night: bool) -> void:
+	if _night_button != null:
+		_night_button.text = "Modo: Noche [L]" if is_night else "Modo: Día [L]"
+
+
+func _on_sound_enabled_changed(enabled: bool) -> void:
+	if _sound_button != null:
+		_sound_button.text = "Sonido: ON" if enabled else "Sonido: OFF"

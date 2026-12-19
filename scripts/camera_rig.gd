@@ -1,7 +1,7 @@
 class_name CameraRig
 extends Node3D
 
-## Cámara orbital suave alrededor de la pecera 3D.
+## Cámara orbital suave alrededor de la pecera 3D, con sacudida en explosiones.
 
 @export var world_path: NodePath = ^"../VoxelWorld"
 @export var default_yaw: float = -0.65
@@ -17,15 +17,23 @@ var _pitch: float = -0.52
 var _distance: float = 52.0
 var _target: Vector3 = Vector3(16.0, 14.0, 16.0)
 var _dragging: bool = false
+var _shake_amount: float = 0.0
 
 @onready var _camera: Camera3D = $Camera3D
 
 
 func _ready() -> void:
 	var world: Node = get_node_or_null(world_path)
-	if world != null and world.has_method("get_world_center"):
-		_target = world.get_world_center()
+	if world != null:
+		if world.has_method("get_world_center"):
+			_target = world.get_world_center()
+		if world.has_signal("explosion_happened"):
+			world.explosion_happened.connect(_on_explosion_happened)
 	reset_camera()
+
+
+func _on_explosion_happened(intensity: float) -> void:
+	_shake_amount = minf(_shake_amount + intensity * 0.9, 1.8)
 
 
 func reset_camera() -> void:
@@ -41,24 +49,31 @@ func _is_typing_in_ui() -> bool:
 
 
 func _process(delta: float) -> void:
-	if _is_typing_in_ui():
-		return
+	var changed: bool = false
 
-	var yaw_input: float = 0.0
-	var pitch_input: float = 0.0
+	if not _is_typing_in_ui():
+		var yaw_input: float = 0.0
+		var pitch_input: float = 0.0
 
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		yaw_input -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		yaw_input += 1.0
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		pitch_input -= 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		pitch_input += 1.0
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+			yaw_input -= 1.0
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+			yaw_input += 1.0
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			pitch_input -= 1.0
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			pitch_input += 1.0
 
-	if yaw_input != 0.0 or pitch_input != 0.0:
-		_yaw += yaw_input * key_orbit_speed * delta
-		_pitch = clampf(_pitch + pitch_input * key_orbit_speed * delta, -1.42, -0.08)
+		if yaw_input != 0.0 or pitch_input != 0.0:
+			_yaw += yaw_input * key_orbit_speed * delta
+			_pitch = clampf(_pitch + pitch_input * key_orbit_speed * delta, -1.42, -0.08)
+			changed = true
+
+	if _shake_amount > 0.01:
+		_shake_amount = maxf(0.0, _shake_amount - delta * 4.5)
+		changed = true
+
+	if changed:
 		_apply_transform()
 
 
@@ -68,11 +83,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_dragging = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			_distance = clampf(_distance * 0.9, min_distance, max_distance)
-			_apply_transform()
+			if get_viewport().gui_get_hovered_control() == null:
+				_distance = clampf(_distance * 0.9, min_distance, max_distance)
+				_apply_transform()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			_distance = clampf(_distance * 1.1, min_distance, max_distance)
-			_apply_transform()
+			if get_viewport().gui_get_hovered_control() == null:
+				_distance = clampf(_distance * 1.1, min_distance, max_distance)
+				_apply_transform()
 	elif event is InputEventMouseMotion and _dragging:
 		var mm: InputEventMouseMotion = event
 		_yaw -= mm.relative.x * mouse_sensitivity
@@ -84,7 +101,14 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _apply_transform() -> void:
-	position = _target
+	var shake_offset := Vector3.ZERO
+	if _shake_amount > 0.01:
+		shake_offset = Vector3(
+			randf_range(-_shake_amount, _shake_amount),
+			randf_range(-_shake_amount, _shake_amount),
+			randf_range(-_shake_amount, _shake_amount)
+		)
+	position = _target + shake_offset
 	rotation = Vector3(_pitch, _yaw, 0.0)
 	if _camera != null:
 		_camera.position = Vector3(0.0, 0.0, _distance)

@@ -7,8 +7,9 @@
 data_*/
 mono_crash.*.json
 
-# Exportaciones y builds locales
+# Exportaciones, datos y builds locales
 builds/
+data/
 
 # Sistema operativo
 .DS_Store

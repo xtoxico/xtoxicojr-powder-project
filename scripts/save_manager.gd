@@ -2,7 +2,7 @@ class_name SaveManager
 extends Object
 
 ## Gestión de creaciones guardadas (Nuevo, Guardar, Cargar, Borrar) con compresión RLE.
-## Usa user://creations/, que funciona en PC (Linux/Windows/Mac) y en Web (IndexedDB).
+## Soporta guardado local (user://creations/) y serialización JSON para la galería compartida en servidor.
 
 const SAVE_DIR: String = "user://creations"
 
@@ -26,6 +26,16 @@ const TEMPLATES: Array[Dictionary] = [
 		"id": "tnt_castle",
 		"name": "Castillo explosivo",
 		"description": "Torre de madera y piedra cargada de TNT lista para volar.",
+	},
+	{
+		"id": "acid_lab",
+		"name": "Laboratorio de Ácido",
+		"description": "Tanque de vidrio transparente con ácido sobre piedra y metal.",
+	},
+	{
+		"id": "detonator",
+		"name": "Circuito Detonador",
+		"description": "Cable de metal hasta un búnker de TNT: toca el extremo con Chispa.",
 	},
 	{
 		"id": "ice_garden",
@@ -57,15 +67,15 @@ static func sanitize_id(display_name: String) -> String:
 	return out
 
 
-static func encode_rle(grid: PackedByteArray) -> Array:
+static func encode_rle(arr: PackedByteArray) -> Array:
 	var rle: Array = []
-	var n: int = grid.size()
+	var n: int = arr.size()
 	if n == 0:
 		return rle
-	var current: int = grid[0]
+	var current: int = arr[0]
 	var run: int = 1
 	for i in range(1, n):
-		var val: int = grid[i]
+		var val: int = arr[i]
 		if val == current:
 			run += 1
 		else:
@@ -77,30 +87,28 @@ static func encode_rle(grid: PackedByteArray) -> Array:
 
 
 static func decode_rle(rle: Array, expected_size: int) -> PackedByteArray:
-	var grid := PackedByteArray()
-	grid.resize(expected_size)
-	grid.fill(Elements.EMPTY)
+	var arr := PackedByteArray()
+	arr.resize(expected_size)
+	arr.fill(0)
 	var pos: int = 0
 	for pair in rle:
 		if not (pair is Array) or pair.size() < 2:
 			continue
-		var mat: int = int(pair[0])
+		var val: int = int(pair[0])
 		var count: int = int(pair[1])
 		for _k in range(count):
 			if pos >= expected_size:
-				return grid
-			grid[pos] = mat
+				return arr
+			arr[pos] = val
 			pos += 1
-	return grid
+	return arr
 
 
-static func save_creation(display_name: String, world: VoxelWorld) -> Dictionary:
-	_ensure_dir()
+static func build_payload(display_name: String, world: VoxelWorld) -> Dictionary:
 	var clean_name: String = display_name.strip_edges()
 	if clean_name.is_empty():
 		clean_name = "Mi creación"
 	var file_id: String = sanitize_id(clean_name)
-	var path: String = "%s/%s.json" % [SAVE_DIR, file_id]
 
 	var voxel_count: int = 0
 	for i in range(world.grid.size()):
@@ -108,8 +116,8 @@ static func save_creation(display_name: String, world: VoxelWorld) -> Dictionary
 			voxel_count += 1
 
 	var now_str: String = Time.get_datetime_string_from_system(false, true)
-	var payload: Dictionary = {
-		"version": 1,
+	return {
+		"version": 2,
 		"id": file_id,
 		"name": clean_name,
 		"updated_at": now_str,
@@ -119,14 +127,52 @@ static func save_creation(display_name: String, world: VoxelWorld) -> Dictionary
 		"size_z": world.size_z,
 		"voxel_count": voxel_count,
 		"rle": encode_rle(world.grid),
+		"aux_rle": encode_rle(world.aux_data),
 	}
+
+
+static func parse_payload(data: Dictionary, fallback_id: String = "") -> Dictionary:
+	var sx: int = int(data.get("size_x", 32))
+	var sy: int = int(data.get("size_y", 32))
+	var sz: int = int(data.get("size_z", 32))
+	var total: int = sx * sy * sz
+	var rle: Array = data.get("rle", [])
+	var aux_rle: Array = data.get("aux_rle", [])
+	var grid: PackedByteArray = decode_rle(rle, total)
+	var aux: PackedByteArray = decode_rle(aux_rle, total) if not aux_rle.is_empty() else PackedByteArray()
+	if aux.size() != total:
+		aux.resize(total)
+		aux.fill(0)
+
+	return {
+		"ok": true,
+		"id": str(data.get("id", fallback_id)),
+		"name": str(data.get("name", fallback_id)),
+		"size_x": sx,
+		"size_y": sy,
+		"size_z": sz,
+		"grid": grid,
+		"aux": aux,
+	}
+
+
+static func save_creation(display_name: String, world: VoxelWorld) -> Dictionary:
+	_ensure_dir()
+	var payload: Dictionary = build_payload(display_name, world)
+	var path: String = "%s/%s.json" % [SAVE_DIR, payload["id"]]
 
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return {"ok": false, "error": "No se pudo escribir el archivo."}
 	file.store_string(JSON.stringify(payload))
 	file.close()
-	return {"ok": true, "id": file_id, "name": clean_name, "voxel_count": voxel_count}
+	return {
+		"ok": true,
+		"id": payload["id"],
+		"name": payload["name"],
+		"voxel_count": payload["voxel_count"],
+		"payload": payload,
+	}
 
 
 static func load_creation(file_id: String) -> Dictionary:
@@ -144,22 +190,7 @@ static func load_creation(file_id: String) -> Dictionary:
 	if not (parsed is Dictionary):
 		return {"ok": false, "error": "Archivo de guardado dañado."}
 
-	var data: Dictionary = parsed
-	var sx: int = int(data.get("size_x", 32))
-	var sy: int = int(data.get("size_y", 32))
-	var sz: int = int(data.get("size_z", 32))
-	var rle: Array = data.get("rle", [])
-	var grid: PackedByteArray = decode_rle(rle, sx * sy * sz)
-
-	return {
-		"ok": true,
-		"id": str(data.get("id", file_id)),
-		"name": str(data.get("name", file_id)),
-		"size_x": sx,
-		"size_y": sy,
-		"size_z": sz,
-		"grid": grid,
-	}
+	return parse_payload(parsed, file_id)
 
 
 static func delete_creation(file_id: String) -> bool:
@@ -193,6 +224,7 @@ static func list_creations() -> Array[Dictionary]:
 						"updated_at": str(d.get("updated_at", "")),
 						"timestamp": int(d.get("timestamp", 0)),
 						"voxel_count": int(d.get("voxel_count", 0)),
+						"source": "local",
 					})
 		fname = dir.get_next()
 	dir.list_dir_end()

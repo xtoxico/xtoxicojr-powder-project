@@ -1,55 +1,34 @@
 # xtoxicojr powder project
 
-Sandbox 3D de físicas de partículas (vóxeles) inspirado en **The Powder Toy**, hecho con **Godot 4**.
+Sandbox 3D de físicas de partículas (vóxeles) inspirado en **The Powder Toy**, hecho con **Godot 4** y jugable desde el navegador en `https://powder.antoniotirado.com`.
 
-## Qué incluye esta versión (v0.2)
+## Qué incluye esta versión (v0.3)
 
-- **Pecera 3D de `32 × 32 × 32` vóxeles** renderizada en un solo *draw call* con `MultiMeshInstance3D`.
-- **10 elementos interactivos + borrador:**
-  - `[1]` **Arena**: cae por gravedad, forma montañitas 3D y se hunde en agua o lava.
-  - `[2]` **Piedra**: bloque sólido estático para construir paredes, embudos y castillos.
-  - `[3]` **Agua**: cae y fluye lateralmente; apaga el fuego, enfría la lava en piedra y riega las plantas.
-  - `[4]` **Madera**: bloque sólido inflamable.
-  - `[5]` **Fuego**: arde, sube ligeramente, enciende madera/plantas, derrite hielo, detona TNT y genera humo.
-  - `[6]` **Humo / Vapor**: gas ligero que sube y se disipa.
-  - `[7]` **Lava**: líquido espeso incandescente; quema madera/plantas, derrite hielo, detona TNT y al tocar **Agua** se convierte en **Piedra** + humo.
-  - `[8]` **TNT**: bloque explosivo; al tocar fuego o lava **explota en 3D** con reacciones en cadena.
-  - `[9]` **Hielo**: bloque helado que se derrite en agua al tocar fuego o lava.
-  - `[P]` **Planta**: absorbe agua cercana para crecer orgánicamente (y también arde).
-  - `[0]` **Borrar**: elimina vóxeles.
-- **Gestor completo de Creaciones:**
-  - **Crear nuevo** desde 5 plantillas listas para jugar (*Caja vacía*, *Bandeja de prueba*, *Volcán 3D*, *Castillo explosivo* y *Jardín helado*).
-  - **Guardar** con nombre propio (`Ctrl+S` o desde el panel *Creaciones*).
-  - **Cargar y borrar** de tu lista de creaciones guardadas (funciona en PC y en navegador Web vía IndexedDB).
-  - **Reiniciar (`F2`) y Fijar inicio**: guarda un punto de control antes de detonar un castillo de TNT y reinícialo cuantas veces quieras sin reconstruirlo.
-- **Dos modos de pincel (`M`):**
-  - **Superficie:** pinta directamente sobre el suelo o encima de otros bloques.
-  - **Grifo aéreo:** elige una altura (`Q` / `E`) y suelta materiales desde el aire.
+### 19 elementos + Borrador
+- **Básicos:** `[1]` Arena, `[2]` Piedra, `[3]` Agua, `[4]` Madera, `[5]` Fuego, `[6]` Humo, `[7]` Lava, `[8]` TNT, `[9]` Hielo, `[P]` Planta, `[0]` Borrar.
+- **Especiales estilo The Powder Toy:**
+  - `[K]` **Clonador (`CLNE`)**: memoriza el primer elemento que lo toca y lo genera sin parar.
+  - `[V]` **Agujero Negro (`VOID`)**: absorbe y destruye todo lo que lo toca.
+  - `[X]` **Ácido**: corroe casi cualquier material… ¡excepto el **Vidrio**!
+  - `[G]` **Vidrio**: bloque translúcido transparente resistente al ácido, fuego y lava.
+  - `[T]` **Metal** + `[Y]` **Chispa**: el metal conduce pulsos eléctricos para detonar TNT/pólvora a distancia.
+  - `[O]` **Aceite**: flota sobre el agua y arde muy rápido.
+  - `[B]` **Pólvora**: polvo explosivo para hacer mechas y reacciones rápidas.
+  - `[N]` **Nitrógeno líquido**: congela el agua en hielo, enfría lava en piedra y apaga fuego.
 
-## Controles
+### Efectos visuales, sonido y herramientas 3D
+- **Modo Noche (`L`) + brillo dinámico:** lava, fuego, ácido y chispas iluminan la pecera en la oscuridad.
+- **Velocidad de simulación:** Cámara lenta (`0.25×`), Normal (`1×`) y Rápido (`2×`) + Pausa (`Espacio`).
+- **Sonidos FX procedurales** (explosiones, chispas, siseo y pincel) + **sacudida de cámara** en explosiones.
+- **Construcción 3D:** Deshacer (`Ctrl+Z`), pincel **Esfera / Cubo (`F`)**, modo **Superficie / Grifo aéreo (`M`, altura `Q`/`E`)** y deslizador de **Corte Rayos X (altura Y)** para construir interiores.
 
-| Acción | Control |
-| --- | --- |
-| Pintar / Borrar | Clic izquierdo |
-| Girar cámara | Arrastrar clic derecho (o rueda) / `WASD` / Flechas |
-| Zoom | Rueda del ratón |
-| Resetear cámara | `R` |
-| Elegir elemento | Teclas `1`–`9`, `P` (Planta) y `0` (Borrar) |
-| Tamaño de pincel | `[` / `]` o barra deslizante |
-| Cambiar modo Superficie / Grifo | `M` |
-| Altura del grifo aéreo | `Q` / `E` |
-| Pausar / Reanudar simulación | `Espacio` |
-| Reiniciar escena al punto guardado | `F2` |
-| Guardar rápido | `Ctrl + S` |
-| Limpiar pecera | `C` |
+### Creaciones compartidas en servidor
+- **7 plantillas listas:** *Bandeja de prueba*, *Caja vacía*, *Volcán 3D*, *Castillo explosivo*, *Laboratorio de Ácido*, *Circuito Detonador* y *Jardín helado*.
+- **Guardar (`Ctrl+S`), Cargar, Borrar y Reiniciar (`F2`)** sincronizados con el servidor (`powder-api`) para abrir tus creaciones desde cualquier PC o tablet en casa.
 
-## Cómo ejecutarlo en Godot 4
+## Despliegue rápido en `serverhome`
 
-1. Descarga **Godot 4** (4.3 o superior, versión estándar) desde [godotengine.org/download](https://godotengine.org/download).
-2. Abre Godot, haz clic en **Importar** y selecciona `project.godot`.
-3. Pulsa **F5** (o el botón ▶) para jugar.
-
-## Cómo añadir nuevos elementos (¡para experimentar juntos!)
-
-1. Abre `scripts/elements.gd`, añade una constante (por ejemplo `const ACID: int = 11`), sus propiedades en `DATA` y añádelo a `PALETTE_ORDER`.
-2. Abre `scripts/voxel_world.gd` y añade su regla en `_simulate_step()`.
+```bash
+./tools/export_web.sh
+docker-compose up -d
+```
