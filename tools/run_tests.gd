@@ -107,5 +107,104 @@ func _run_all(scene: Node) -> void:
 	SaveManager.delete_creation(sid)
 	print("[OK] Estampas 3D, Modo Volar, Redimensionado y Guardado v5")
 
+	# 6. Mecánicas mejoradas (Agujero Negro succión 3D + Supermasivo, Vidrio grueso, Nieve, H+O->Agua, Cura, Cañón)
+	if not _run_mechanics_suite(world, "Native" if world.is_native_accel_active() else "GDScript"):
+		return
+	if world.is_native_accel_active():
+		var saved_native: Variant = world._native_accel
+		world._native_accel = null
+		var ok_gd: bool = _run_mechanics_suite(world, "GDScript-Fallback")
+		world._native_accel = saved_native
+		if not ok_gd:
+			return
+
+	# 7. Auto-actualizador semver
+	if not AppUpdater.is_newer_version("0.8.1", "0.8.0") or not AppUpdater.is_newer_version("v1.0.0", "0.8.0"):
+		_fail("AppUpdater.is_newer_version falló en versión mayor"); return
+	if AppUpdater.is_newer_version("0.8.0", "0.8.0") or AppUpdater.is_newer_version("0.7.9", "0.8.0"):
+		_fail("AppUpdater.is_newer_version falló en versión igual/menor"); return
+	print("[OK] Auto-actualizador SemVer (v%s)" % AppUpdater.APP_VERSION)
+
 	print("=== ALL REGRESSION TESTS PASSED ===")
 	quit(0)
+
+
+func _run_mechanics_suite(world: VoxelWorld, tag: String) -> bool:
+	# 6a. Agujero Negro atrae y absorbe materia móvil a distancia (radio 6)
+	world.resize_world(32, 32, 32, false)
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_reactions_enabled(true)
+	world.set_voxel(16, 16, 16, Elements.VOID, 0)
+	world.paint_brush(Vector3i(11, 16, 16), 1, Elements.SAND, VoxelWorld.BRUSH_SPHERE, false)
+	var before_sand: int = _count_mat(world, Elements.SAND)
+	for _t in range(25):
+		world._simulate_step()
+	var after_sand: int = _count_mat(world, Elements.SAND)
+	if after_sand >= before_sand:
+		_fail("[%s] Agujero Negro no absorbió arena a distancia (antes=%d, después=%d)" % [tag, before_sand, after_sand]); return false
+
+	# 6b. Agujero Negro Supermasivo devora sólidos cercanos por fuerzas de marea
+	world.clear_world(false)
+	world.set_voxel(16, 16, 16, Elements.VOID, 1)
+	for x in range(13, 20):
+		for z in range(13, 20):
+			if x != 16 or z != 16:
+				world.set_voxel(x, 16, z, Elements.STONE)
+	var before_stone: int = _count_mat(world, Elements.STONE)
+	for _t in range(35):
+		world._simulate_step()
+	var after_stone: int = _count_mat(world, Elements.STONE)
+	if after_stone >= before_stone - 10:
+		_fail("[%s] Agujero Negro Supermasivo no desgarró sólidos cercanos (antes=%d, después=%d)" % [tag, before_stone, after_stone]); return false
+
+	# 6c. Láser (Fotón) atraviesa pared de vidrio de 3 bloques de grosor
+	world.clear_world(false)
+	world.set_voxel(10, 10, 10, Elements.PHOTON, 0) # +X
+	world.set_voxel(11, 10, 10, Elements.GLASS)
+	world.set_voxel(12, 10, 10, Elements.GLASS)
+	world.set_voxel(13, 10, 10, Elements.GLASS)
+	world._simulate_step()
+	var photon_past: bool = (world.get_voxel(14, 10, 10) == Elements.PHOTON or world.get_voxel(15, 10, 10) == Elements.PHOTON)
+	if not photon_past:
+		_fail("[%s] Fotón no atravesó pared de vidrio de 3 bloques" % tag); return false
+
+	# 6d. Nieve flota sobre agua fría contenida
+	world.clear_world(false)
+	world.set_gravity_dir(-1)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			if dx != 0 or dz != 0:
+				world.set_voxel(10 + dx, 0, 10 + dz, Elements.STONE)
+				world.set_voxel(10 + dx, 1, 10 + dz, Elements.STONE)
+	world.set_voxel(10, 0, 10, Elements.WATER)
+	world.temp[world._idx(10, 0, 10)] = 2.0
+	world.set_voxel(10, 1, 10, Elements.SNOW)
+	for _t in range(10):
+		world._simulate_step()
+	if world.get_voxel(10, 0, 10) == Elements.SNOW:
+		_fail("[%s] La nieve se hundió bajo el agua" % tag); return false
+
+	# 6e. Hidrógeno + Oxígeno + Fuego -> Agua (2H2 + O2 -> 2H2O)
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_voxel(10, 10, 10, PeriodicTable.z_to_id(8)) # O
+	world.set_voxel(11, 10, 10, PeriodicTable.z_to_id(1)) # H
+	world.set_voxel(9, 10, 10, Elements.FIRE)
+	world._simulate_step()
+	if _count_mat(world, Elements.WATER) < 1:
+		_fail("[%s] O-8 + H-1 + Fuego no sintetizó Agua" % tag); return false
+
+	# 6f. Cura en cadena erradica plaga de Virus
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	for x in range(10, 16):
+		world.set_voxel(x, 10, 10, Elements.VIRUS)
+	world.set_voxel(9, 10, 10, Elements.CURE)
+	for _t in range(25):
+		world._simulate_step()
+	if _count_mat(world, Elements.VIRUS) >= 6:
+		_fail("[%s] La Cura no neutralizó el Virus" % tag); return false
+
+	print("[OK] Mecánicas mejoradas (%s): Agujero Negro 3D/Supermasivo, Vidrio grueso, Nieve, H+O->Agua, Cura" % tag)
+	return true

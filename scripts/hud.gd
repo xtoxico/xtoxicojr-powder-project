@@ -107,6 +107,19 @@ var _toast_panel: PanelContainer
 var _toast_label: Label
 var _toast_timer: float = 0.0
 
+# Splash Screen, Acerca de y Auto-Actualizador GitHub
+var _updater: AppUpdater
+var _splash_overlay: ColorRect
+var _splash_timer: float = 0.0
+var _about_overlay: ColorRect
+var _about_status_label: Label
+var _about_auto_check: CheckButton
+var _about_update_btn: Button
+var _update_banner: PanelContainer
+var _update_banner_label: Label
+var _update_progress_bar: ProgressBar
+var _update_now_btn: Button
+
 var _api_origin: String = ""
 var _http_list: HTTPRequest
 var _http_action: HTTPRequest
@@ -124,6 +137,7 @@ func _ready() -> void:
 	_cam_rig = get_node_or_null(camera_rig_path) as CameraRig
 	_api_origin = _detect_api_origin()
 	_setup_http()
+	_setup_updater()
 	_build_ui()
 
 	if _cam_rig != null:
@@ -207,14 +221,23 @@ func _setup_http() -> void:
 
 func _process(delta: float) -> void:
 	if _stats_label != null and _world != null:
-		_stats_label.text = "%d×%d×%d  |  Vóxeles: %d  |  FPS: %d" % [
-			_world.size_x, _world.size_y, _world.size_z,
+		var accel_tag: String = ("⚡ C++ %dT  |  " % _world.get_native_threads()) if _world.is_native_accel_active() else ""
+		_stats_label.text = "%s%d×%d×%d  |  Vóxeles: %d  |  FPS: %d" % [
+			accel_tag, _world.size_x, _world.size_y, _world.size_z,
 			_voxel_count, Engine.get_frames_per_second()
 		]
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_panel != null:
 			_toast_panel.visible = false
+	if _splash_overlay != null and _splash_overlay.visible:
+		_splash_timer += delta
+		if _splash_timer >= 2.2:
+			var fade: float = 1.0 - (_splash_timer - 2.2) / 0.55
+			if fade <= 0.0:
+				_splash_overlay.visible = false
+			else:
+				_splash_overlay.modulate.a = fade
 	if _waiting_web_import and OS.has_feature("web"):
 		var imported: Variant = JavaScriptBridge.eval("window.__powderImportJson || ''", true)
 		if imported is String and not imported.is_empty():
@@ -224,6 +247,10 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _splash_overlay != null and _splash_overlay.visible:
+		if (event is InputEventKey and event.pressed) or (event is InputEventMouseButton and event.pressed):
+			_splash_overlay.visible = false
+			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F9:
 			_set_photo_mode(not _photo_mode)
@@ -232,6 +259,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_ptable_open(not open_now)
 		elif event.keycode == KEY_ESCAPE:
 			if _photo_mode: _set_photo_mode(false)
+			elif _about_overlay != null and _about_overlay.visible: _set_about_open(false)
 			elif _ptable_overlay != null and _ptable_overlay.visible: _set_ptable_open(false)
 			elif _creations_overlay != null and _creations_overlay.visible: _set_creations_open(false)
 			elif _stamps_overlay != null and _stamps_overlay.visible: _set_stamps_open(false)
@@ -301,11 +329,24 @@ func _build_ui() -> void:
 	left_vbox.add_theme_constant_override("separation", 5)
 	left_panel.add_child(left_vbox)
 
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 4)
+	left_vbox.add_child(title_row)
+
 	var title := Label.new()
-	title.text = "xtoxicojr powder project"
-	title.add_theme_font_size_override("font_size", 16)
+	title.text = "xtoxicojr powder"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 15)
 	title.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42, 1.0))
-	left_vbox.add_child(title)
+	title_row.add_child(title)
+
+	var about_btn := Button.new()
+	about_btn.text = "v%s • Equipo" % AppUpdater.APP_VERSION
+	about_btn.add_theme_font_size_override("font_size", 10)
+	about_btn.focus_mode = Control.FOCUS_NONE
+	about_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.14, 0.24, 0.40, 0.92), Color(0.35, 0.72, 0.98, 0.90)))
+	about_btn.pressed.connect(func() -> void: _set_about_open(true))
+	title_row.add_child(about_btn)
 
 	_project_label = Label.new()
 	_project_label.text = "Escena: Bandeja de prueba"
@@ -644,6 +685,9 @@ func _build_ui() -> void:
 	_build_stamps_modal(root)
 	_build_missions_modal(root)
 	_build_ptable_modal(root)
+	_build_update_banner(root)
+	_build_about_modal(root)
+	_build_splash_overlay(root)
 
 
 func _normalize_search(s: String) -> String:
@@ -1157,7 +1201,8 @@ func _build_tab_simulation() -> VBoxContainer:
 	map_grid.add_theme_constant_override("v_separation", 4)
 	box.add_child(map_grid)
 
-	for mp in VoxelWorld.MAP_PRESETS:
+	var presets_panel: Array[Dictionary] = _world.get_map_presets() if _world != null else VoxelWorld.MAP_PRESETS
+	for mp in presets_panel:
 		var sz: Vector3i = mp["size"]
 		var mb := Button.new()
 		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1462,10 +1507,13 @@ func _build_creations_modal(root: Control) -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	var sz_row := HBoxContainer.new()
-	sz_row.add_theme_constant_override("separation", 5)
+	var sz_row := GridContainer.new()
+	sz_row.columns = 4
+	sz_row.add_theme_constant_override("h_separation", 5)
+	sz_row.add_theme_constant_override("v_separation", 5)
 	vbox.add_child(sz_row)
-	for mp in VoxelWorld.MAP_PRESETS:
+	var presets_modal: Array[Dictionary] = _world.get_map_presets() if _world != null else VoxelWorld.MAP_PRESETS
+	for mp in presets_modal:
 		var sz: Vector3i = mp["size"]
 		var mb := Button.new()
 		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2208,6 +2256,7 @@ func _on_hover_info_changed(info: Dictionary) -> void:
 	var extra: String = ""
 	var eid: int = int(info.get("element_id", 0))
 	if eid == Elements.GPUMP: extra = "  •  Modo: %s" % (["Atraer", "Elevador ↑", "Repeler", "Eléctrico"][clampi(aux, 0, 3)])
+	elif eid == Elements.VOID: extra = "  •  Modo: %s" % ("Supermasivo (devora sólidos)" if aux == 1 else "Normal (succión 3D)")
 	elif eid == Elements.MAGNET: extra = "  •  Polo: %s" % ("Repeler" if aux == 1 else "Atraer")
 	elif eid == Elements.SWITCH: extra = "  •  %s" % ("ON" if aux >= 1 else "OFF")
 	elif eid == Elements.LASER or eid == Elements.CANNON: extra = "  •  Dir: %s" % (["+X", "-X", "+Y", "-Y", "+Z", "-Z"][aux % 6])
@@ -2326,3 +2375,282 @@ func _on_cursor_lock_changed(locked: bool) -> void:
 	if _cursor_lock_button != null:
 		_cursor_lock_button.text = "Bloquear cursor [Y]: ON" if locked else "Bloquear cursor [Y]: OFF"
 		_style_active_btn(_cursor_lock_button, locked, Color(1.0, 0.88, 0.18, 1.0))
+
+
+# ==============================================================================
+# SPLASH SCREEN (XtoxicoJr & Xtoxico Team Developer + Godot) Y AUTO-ACTUALIZADOR
+# ==============================================================================
+
+func _setup_updater() -> void:
+	_updater = AppUpdater.new()
+	_updater.name = "AppUpdater"
+	_updater.update_available.connect(_on_update_available)
+	_updater.update_progress.connect(_on_update_progress)
+	_updater.update_error.connect(_on_update_error)
+	_updater.up_to_date.connect(_on_up_to_date)
+	add_child(_updater)
+
+
+func _build_splash_overlay(root: Control) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_splash_overlay = ColorRect.new()
+	_splash_overlay.name = "StudioSplashOverlay"
+	_splash_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_splash_overlay.color = Color(0.0784, 0.0902, 0.1373, 1.0)
+	_splash_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_splash_overlay.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed:
+			_splash_overlay.visible = false
+	)
+	root.add_child(_splash_overlay)
+
+	var tex_rect := TextureRect.new()
+	tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists("res://assets/boot_splash.png"):
+		tex_rect.texture = load("res://assets/boot_splash.png")
+	_splash_overlay.add_child(tex_rect)
+
+	var skip_lbl := Label.new()
+	skip_lbl.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	skip_lbl.offset_left = -220
+	skip_lbl.offset_right = 220
+	skip_lbl.offset_top = -42
+	skip_lbl.offset_bottom = -14
+	skip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	skip_lbl.text = "XtoxicoJr & Xtoxico Team Developer  •  Clic o cualquier tecla para empezar"
+	skip_lbl.add_theme_font_size_override("font_size", 11)
+	skip_lbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.94, 0.72))
+	skip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_overlay.add_child(skip_lbl)
+
+
+func _build_update_banner(root: Control) -> void:
+	_update_banner = PanelContainer.new()
+	_update_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_update_banner.offset_left = -270
+	_update_banner.offset_right = 270
+	_update_banner.offset_top = 86
+	_update_banner.offset_bottom = 152
+	_update_banner.add_theme_stylebox_override("panel", _make_panel_style(Color(0.09, 0.17, 0.30, 0.96), Color(0.32, 0.76, 1.0, 0.95)))
+	_update_banner.mouse_filter = Control.MOUSE_FILTER_STOP
+	_update_banner.visible = false
+	root.add_child(_update_banner)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 5)
+	_update_banner.add_child(vb)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	vb.add_child(top)
+
+	_update_banner_label = Label.new()
+	_update_banner_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_update_banner_label.add_theme_font_size_override("font_size", 12)
+	_update_banner_label.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0, 1.0))
+	top.add_child(_update_banner_label)
+
+	_update_now_btn = Button.new()
+	_update_now_btn.text = "Actualizar ahora"
+	_update_now_btn.add_theme_font_size_override("font_size", 11)
+	_update_now_btn.focus_mode = Control.FOCUS_NONE
+	_update_now_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.14, 0.48, 0.30, 0.96), Color(0.35, 0.92, 0.56, 1.0)))
+	_update_now_btn.pressed.connect(func() -> void:
+		if _updater != null:
+			_update_now_btn.disabled = true
+			_updater.start_update_download()
+	)
+	top.add_child(_update_now_btn)
+
+	var close_b := Button.new()
+	close_b.text = "✕"
+	close_b.add_theme_font_size_override("font_size", 11)
+	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.pressed.connect(func() -> void: _update_banner.visible = false)
+	top.add_child(close_b)
+
+	_update_progress_bar = ProgressBar.new()
+	_update_progress_bar.min_value = 0.0
+	_update_progress_bar.max_value = 100.0
+	_update_progress_bar.custom_minimum_size = Vector2(0, 14)
+	_update_progress_bar.visible = false
+	vb.add_child(_update_progress_bar)
+
+
+func _build_about_modal(root: Control) -> void:
+	_about_overlay = ColorRect.new()
+	_about_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_about_overlay.color = Color(0.02, 0.03, 0.06, 0.78)
+	_about_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_about_overlay.visible = false
+	root.add_child(_about_overlay)
+
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -310
+	panel.offset_right = 310
+	panel.offset_top = -235
+	panel.offset_bottom = 235
+	panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.15, 0.98), Color(0.32, 0.72, 0.98, 0.92)))
+	_about_overlay.add_child(panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	panel.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+	var htitle := Label.new()
+	htitle.text = "XtoxicoJr & Xtoxico Team Developer"
+	htitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	htitle.add_theme_font_size_override("font_size", 16)
+	htitle.add_theme_color_override("font_color", Color(0.45, 0.88, 1.0, 1.0))
+	hdr.add_child(htitle)
+
+	var xbtn := Button.new()
+	xbtn.text = "Cerrar [Esc]"
+	xbtn.focus_mode = Control.FOCUS_NONE
+	xbtn.pressed.connect(func() -> void: _set_about_open(false))
+	hdr.add_child(xbtn)
+
+	# Logos lado a lado: Equipo + Godot
+	var logos := HBoxContainer.new()
+	logos.alignment = BoxContainer.ALIGNMENT_CENTER
+	logos.add_theme_constant_override("separation", 26)
+	vb.add_child(logos)
+
+	var team_tex := TextureRect.new()
+	team_tex.custom_minimum_size = Vector2(200, 200)
+	team_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	team_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	if ResourceLoader.exists("res://assets/team_logo.png"):
+		team_tex.texture = load("res://assets/team_logo.png")
+	logos.add_child(team_tex)
+
+	var godot_box := VBoxContainer.new()
+	godot_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	godot_box.add_theme_constant_override("separation", 6)
+	logos.add_child(godot_box)
+
+	var godot_tex := TextureRect.new()
+	godot_tex.custom_minimum_size = Vector2(115, 115)
+	godot_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	godot_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	if ResourceLoader.exists("res://assets/godot_logo.png"):
+		godot_tex.texture = load("res://assets/godot_logo.png")
+	godot_box.add_child(godot_tex)
+
+	var godot_lbl := Label.new()
+	godot_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	godot_lbl.text = "Powered by\nGodot Engine 4.3"
+	godot_lbl.add_theme_font_size_override("font_size", 12)
+	godot_lbl.add_theme_color_override("font_color", Color(0.76, 0.88, 1.0, 1.0))
+	godot_box.add_child(godot_lbl)
+
+	vb.add_child(HSeparator.new())
+
+	var info_lbl := Label.new()
+	info_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var plat_str: String = "Web (HTML5)" if OS.has_feature("web") else ("Linux Nativo C++20" if (_world != null and _world.is_native_accel_active()) else "Desktop")
+	info_lbl.text = "xtoxicojr powder project  •  v%s  •  %s\nGitHub: github.com/%s" % [AppUpdater.APP_VERSION, plat_str, AppUpdater.GITHUB_REPO]
+	info_lbl.add_theme_font_size_override("font_size", 11)
+	info_lbl.add_theme_color_override("font_color", Color(0.86, 0.90, 0.96, 1.0))
+	vb.add_child(info_lbl)
+
+	if not OS.has_feature("web"):
+		_about_auto_check = CheckButton.new()
+		_about_auto_check.text = "Auto-actualizar automáticamente al detectar nueva release en GitHub"
+		_about_auto_check.focus_mode = Control.FOCUS_NONE
+		_about_auto_check.button_pressed = _updater.auto_update_enabled if _updater != null else true
+		_about_auto_check.toggled.connect(func(v: bool) -> void:
+			if _updater != null: _updater.set_auto_update(v)
+		)
+		vb.add_child(_about_auto_check)
+
+		var act_row := HBoxContainer.new()
+		act_row.add_theme_constant_override("separation", 8)
+		vb.add_child(act_row)
+
+		var chk_btn := Button.new()
+		chk_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chk_btn.text = "Buscar actualizaciones en GitHub"
+		chk_btn.focus_mode = Control.FOCUS_NONE
+		chk_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.16, 0.38, 0.68, 0.95), Color(0.45, 0.78, 1.0, 1.0)))
+		chk_btn.pressed.connect(func() -> void:
+			if _updater != null:
+				_about_status_label.text = "Comprobando releases en GitHub..."
+				_updater.check_for_updates(true)
+		)
+		act_row.add_child(chk_btn)
+
+		_about_update_btn = Button.new()
+		_about_update_btn.text = "Descargar e instalar"
+		_about_update_btn.focus_mode = Control.FOCUS_NONE
+		_about_update_btn.visible = false
+		_about_update_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.14, 0.48, 0.30, 0.96), Color(0.35, 0.92, 0.56, 1.0)))
+		_about_update_btn.pressed.connect(func() -> void:
+			if _updater != null:
+				_about_update_btn.disabled = true
+				_updater.start_update_download()
+		)
+		act_row.add_child(_about_update_btn)
+
+	_about_status_label = Label.new()
+	_about_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_about_status_label.text = "Versión instalada: v%s" % AppUpdater.APP_VERSION
+	_about_status_label.add_theme_font_size_override("font_size", 11)
+	_about_status_label.add_theme_color_override("font_color", Color(0.62, 0.92, 0.76, 1.0))
+	vb.add_child(_about_status_label)
+
+
+func _set_about_open(open: bool) -> void:
+	if _about_overlay != null:
+		_about_overlay.visible = open
+
+
+func _on_update_available(latest_ver: String, _notes: String, _dl_url: String, auto_starting: bool) -> void:
+	var msg: String = "Nueva versión v%s disponible — actualizando automáticamente..." % latest_ver if auto_starting else "Nueva versión v%s disponible en GitHub (tienes v%s)" % [latest_ver, AppUpdater.APP_VERSION]
+	if _update_banner != null:
+		_update_banner_label.text = msg
+		_update_now_btn.visible = not auto_starting
+		_update_now_btn.disabled = auto_starting
+		_update_progress_bar.visible = auto_starting
+		_update_banner.visible = true
+	if _about_status_label != null:
+		_about_status_label.text = msg
+	if _about_update_btn != null:
+		_about_update_btn.visible = not auto_starting
+		_about_update_btn.disabled = false
+	_show_toast(msg)
+
+
+func _on_update_progress(downloaded: int, total: int, status_text: String) -> void:
+	if _update_banner != null:
+		_update_banner.visible = true
+		_update_banner_label.text = status_text
+		_update_progress_bar.visible = true
+		if total > 0:
+			_update_progress_bar.value = clampf(float(downloaded) / float(total) * 100.0, 0.0, 100.0)
+	if _about_status_label != null:
+		_about_status_label.text = status_text
+
+
+func _on_update_error(msg: String) -> void:
+	if _about_status_label != null:
+		_about_status_label.text = msg
+	if _update_now_btn != null:
+		_update_now_btn.disabled = false
+	if _about_update_btn != null:
+		_about_update_btn.disabled = false
+	_show_toast(msg)
+
+
+func _on_up_to_date(ver: String) -> void:
+	var msg: String = "¡Ya tienes la última versión (v%s)!" % ver
+	if _about_status_label != null:
+		_about_status_label.text = msg
+	_show_toast(msg)

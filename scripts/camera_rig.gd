@@ -72,6 +72,7 @@ func _on_world_resized(_sx: int, _sy: int, _sz: int) -> void:
 			_target = world.get_world_center()
 		if world.has_method("get_recommended_camera_distance"):
 			default_distance = world.get_recommended_camera_distance()
+			max_distance = maxf(150.0, default_distance * 2.2)
 			_distance = default_distance
 		_apply_transform()
 

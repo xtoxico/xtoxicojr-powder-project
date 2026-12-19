@@ -79,7 +79,7 @@ const DATA: Dictionary = {
 		"name": "Agua", "key": "3", "tab": "basic",
 		"category": Category.LIQUID, "color": Color(0.18, 0.56, 0.92, 1.0), "variation": 0.05,
 		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
-		"acid_proof": false, "magnetic": false, "default_temp": 20.0, "conductivity": 0.25,
+		"acid_proof": true, "magnetic": false, "default_temp": 20.0, "conductivity": 0.25,
 	},
 	WOOD: {
 		"name": "Madera", "key": "4", "tab": "basic",
@@ -139,7 +139,7 @@ const DATA: Dictionary = {
 		"name": "Pólvora", "key": "B", "tab": "basic",
 		"category": Category.POWDER, "color": Color(0.22, 0.22, 0.25, 1.0), "variation": 0.06,
 		"flammable": false, "explosive": true, "emissive": false, "translucent": false,
-		"acid_proof": false, "magnetic": true, "default_temp": 22.0, "conductivity": 0.12,
+		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.12,
 	},
 	ACID: {
 		"name": "Ácido", "key": "X", "tab": "lab",
@@ -325,31 +325,75 @@ const DIR_6: Array[Vector3i] = [
 
 const NOTE_NAMES: Array[String] = ["Do", "Re", "Mi", "Fa", "Sol", "La", "Si", "Do+"]
 
+static var _lut_ready: bool = false
+static var _lut_conductivity: PackedFloat32Array = PackedFloat32Array()
+static var _lut_default_temp: PackedFloat32Array = PackedFloat32Array()
+static var _lut_flags: PackedByteArray = PackedByteArray() # bit0=valid, 1=flam, 2=expl, 3=emiss, 4=trans, 5=acid_proof, 6=mag
+
+
+static func ensure_luts() -> void:
+	if _lut_ready:
+		return
+	_lut_conductivity.resize(256)
+	_lut_default_temp.resize(256)
+	_lut_flags.resize(256)
+	_lut_conductivity.fill(0.1)
+	_lut_default_temp.fill(AMBIENT_TEMP)
+	_lut_flags.fill(0)
+	for eid in range(256):
+		if DATA.has(eid):
+			var info: Dictionary = DATA[eid]
+			_lut_conductivity[eid] = float(info.get("conductivity", 0.1))
+			_lut_default_temp[eid] = float(info.get("default_temp", AMBIENT_TEMP))
+			var f: int = 1
+			if bool(info["flammable"]): f |= 2
+			if bool(info["explosive"]): f |= 4
+			if bool(info["emissive"]): f |= 8
+			if bool(info["translucent"]): f |= 16
+			if bool(info["acid_proof"]): f |= 32
+			if bool(info["magnetic"]): f |= 64
+			_lut_flags[eid] = f
+		elif PeriodicTable.is_chem_id(eid):
+			var z: int = PeriodicTable.id_to_z(eid)
+			var fam: int = PeriodicTable.get_family(z)
+			_lut_conductivity[eid] = 0.55 if PeriodicTable.is_conductive_metal(z) else 0.14
+			_lut_default_temp[eid] = 65.0 if PeriodicTable.is_radioactive(z) else AMBIENT_TEMP
+			var f: int = 1
+			if z == 1 or z == 12 or z == 15 or z == 16 or fam == PeriodicTable.FAM_ALKALI: f |= 2
+			if z == 1 or z == 19 or z == 37 or z == 55 or z == 87: f |= 4
+			if PeriodicTable.is_radioactive(z): f |= 8
+			if z == 6 or z == 77 or z == 78 or z == 79 or fam == PeriodicTable.FAM_NOBLE or fam == PeriodicTable.FAM_HALOGEN: f |= 32
+			if PeriodicTable.is_ferromagnetic(z): f |= 64
+			_lut_flags[eid] = f
+	_lut_ready = true
+
 
 static func is_valid_id(element_id: int) -> bool:
-	return DATA.has(element_id) or PeriodicTable.is_chem_id(element_id)
+	if element_id < 0 or element_id > 255:
+		return false
+	if not _lut_ready: ensure_luts()
+	return (_lut_flags[element_id] & 1) != 0
 
 
 static func get_default_temp(element_id: int) -> float:
-	if PeriodicTable.is_chem_id(element_id):
-		var z: int = PeriodicTable.id_to_z(element_id)
-		if PeriodicTable.is_radioactive(z):
-			return 65.0
+	if element_id < 0 or element_id > 255:
 		return AMBIENT_TEMP
-	return float(DATA.get(element_id, DATA[EMPTY]).get("default_temp", AMBIENT_TEMP))
+	if not _lut_ready: ensure_luts()
+	return _lut_default_temp[element_id]
 
 
 static func get_conductivity(element_id: int) -> float:
-	if PeriodicTable.is_chem_id(element_id):
-		var z: int = PeriodicTable.id_to_z(element_id)
-		return 0.55 if PeriodicTable.is_conductive_metal(z) else 0.14
-	return float(DATA.get(element_id, DATA[EMPTY]).get("conductivity", 0.1))
+	if element_id < 0 or element_id > 255:
+		return 0.1
+	if not _lut_ready: ensure_luts()
+	return _lut_conductivity[element_id]
 
 
 static func is_magnetic(element_id: int) -> bool:
-	if PeriodicTable.is_chem_id(element_id):
-		return PeriodicTable.is_ferromagnetic(PeriodicTable.id_to_z(element_id))
-	return bool(DATA.get(element_id, DATA[EMPTY]).get("magnetic", false))
+	if element_id < 0 or element_id > 255:
+		return false
+	if not _lut_ready: ensure_luts()
+	return (_lut_flags[element_id] & 64) != 0
 
 
 static func get_thermal_color(temp_c: float) -> Color:
@@ -405,12 +449,14 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 		# Chispas de colores para fuegos artificiales!
 		return Color.from_hsv(float(aux) / 255.0, 0.92, 1.0, 1.0)
 	if element_id == NOTE_BLOCK:
-		var note_hue: float = float(aux % 8) / 8.0
-		return Color.from_hsv(note_hue, 0.80, 1.0 if aux >= 16 else 0.72, 1.0)
+		var note_hue: float = float(aux & 7) / 8.0
+		return Color.from_hsv(note_hue, 0.80, 1.0 if aux >= 8 else 0.72, 1.0)
 	if element_id == DELAY:
 		return Color(0.25, 0.95, 1.0, 1.0) if aux > 0 else base
 	if element_id == NOT_GATE:
 		return Color(1.0, 0.65, 0.22, 1.0) if aux == 0 else Color(0.32, 0.22, 0.18, 1.0)
+	if element_id == VOID:
+		return Color(0.38, 0.06, 0.56, 1.0) if aux == 1 else base
 	if element_id == GPUMP:
 		if aux == 1: return Color(0.14, 0.88, 0.96, 1.0)
 		if aux == 2: return Color(0.98, 0.36, 0.84, 1.0)
@@ -418,8 +464,11 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 		return base
 	if element_id == MAGNET:
 		return Color(0.18, 0.54, 1.0, 1.0) if aux == 1 else base
-	if element_id == CLONE and aux != EMPTY and DATA.has(aux):
-		return base.lerp(DATA[aux]["color"], 0.42)
+	if element_id == CLONE and aux != EMPTY:
+		if DATA.has(aux):
+			return base.lerp(DATA[aux]["color"], 0.42)
+		if PeriodicTable.is_chem_id(aux):
+			return base.lerp(PeriodicTable.get_color(PeriodicTable.id_to_z(aux), 0), 0.48)
 	if element_id == FIREWORK:
 		return Color.from_hsv(float(seed_byte) / 255.0, 0.90, 1.0, 1.0)
 
@@ -443,48 +492,53 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 
 
 static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> bool:
-	if PeriodicTable.is_chem_id(element_id):
-		var z: int = PeriodicTable.id_to_z(element_id)
-		if PeriodicTable.is_radioactive(z): return true
-		if PeriodicTable.get_family(z) == PeriodicTable.FAM_NOBLE and aux > 0: return true
-		if PeriodicTable.is_conductive_metal(z) and aux >= 4: return true
+	if element_id < 0 or element_id > 255:
+		return false
+	if not _lut_ready: ensure_luts()
+	if (_lut_flags[element_id] & 8) != 0:
+		return true
+	if element_id > PeriodicTable.CHEM_BASE:
+		var z: int = element_id - PeriodicTable.CHEM_BASE
+		if aux > 0:
+			if PeriodicTable.get_family(z) == PeriodicTable.FAM_NOBLE: return true
+			if aux >= 4 and PeriodicTable.is_conductive_metal(z): return true
 		return temp_c > 650.0
 	if element_id == METAL and aux >= 4: return true
 	if element_id == SWITCH and aux >= 1: return true
 	if element_id == LED and aux > 0: return true
-	if element_id == NOTE_BLOCK and aux >= 16: return true
+	if element_id == NOTE_BLOCK and aux >= 8: return true
 	if element_id == DELAY and aux > 0: return true
 	if element_id == NOT_GATE and aux == 0: return true
-	if temp_c > 650.0 and not is_translucent(element_id): return true
-	return DATA.get(element_id, DATA[EMPTY])["emissive"]
+	if temp_c > 650.0 and (_lut_flags[element_id] & 16) == 0: return true
+	return false
 
 
 static func is_translucent(element_id: int) -> bool:
-	if PeriodicTable.is_chem_id(element_id):
+	if element_id < 0 or element_id > 255:
 		return false
-	return DATA.get(element_id, DATA[EMPTY])["translucent"]
+	if not _lut_ready: ensure_luts()
+	return (_lut_flags[element_id] & 16) != 0
 
 
 static func is_flammable(element_id: int) -> bool:
-	if PeriodicTable.is_chem_id(element_id):
-		var z: int = PeriodicTable.id_to_z(element_id)
-		return z == 1 or z == 12 or z == 15 or z == 16 or PeriodicTable.get_family(z) == PeriodicTable.FAM_ALKALI
-	return DATA.get(element_id, DATA[EMPTY])["flammable"]
+	if element_id < 0 or element_id > 255:
+		return false
+	if not _lut_ready: ensure_luts()
+	return (_lut_flags[element_id] & 2) != 0
 
 
 static func is_explosive(element_id: int) -> bool:
-	if PeriodicTable.is_chem_id(element_id):
-		var z: int = PeriodicTable.id_to_z(element_id)
-		return z == 1 or z == 19 or z == 37 or z == 55 or z == 87
-	return DATA.get(element_id, DATA[EMPTY])["explosive"]
+	if element_id < 0 or element_id > 255:
+		return false
+	if not _lut_ready: ensure_luts()
+	return (_lut_flags[element_id] & 4) != 0
 
 
 static func is_acid_proof(element_id: int) -> bool:
-	if PeriodicTable.is_chem_id(element_id):
-		var z: int = PeriodicTable.id_to_z(element_id)
-		var fam: int = PeriodicTable.get_family(z)
-		return z == 6 or z == 77 or z == 78 or z == 79 or fam == PeriodicTable.FAM_NOBLE or fam == PeriodicTable.FAM_HALOGEN
-	return DATA.get(element_id, DATA[EMPTY])["acid_proof"]
+	if element_id < 0 or element_id > 255:
+		return false
+	if not _lut_ready: ensure_luts()
+	return (_lut_flags[element_id] & 32) != 0
 
 
 static func get_element_name(element_id: int) -> String:

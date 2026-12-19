@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect width="128" height="128" rx="26" fill="#1b263b" stroke="#478cbf" stroke-width="3"/>
+  <!-- Godot-inspired stylized robot head -->
+  <g transform="translate(14, 16) scale(0.78)">
+    <!-- Ears / crown notches -->
+    <path d="M22,42 L10,32 L18,18 L34,26 L44,12 L58,12 L62,24 L66,24 L70,12 L84,12 L94,26 L110,18 L118,32 L106,42 L106,82 C106,102 88,114 64,114 C40,114 22,102 22,82 Z" fill="#478cbf"/>
+    <!-- Lower jaw / chin stripe -->
+    <path d="M24,78 L42,78 L44,88 L56,88 L58,78 L70,78 L72,88 L84,88 L86,78 L104,78 L104,84 C104,101 87,112 64,112 C41,112 24,101 24,84 Z" fill="#ffffff" fill-opacity="0.92"/>
+    <path d="M24,82 L40,82 L42,92 L58,92 L60,82 L68,82 L70,92 L86,92 L88,82 L104,82 L104,86 C104,102 87,112 64,112 C41,112 24,102 24,86 Z" fill="#478cbf"/>
+    <!-- Eyes -->
+    <circle cx="44" cy="58" r="12" fill="#ffffff"/>
+    <circle cx="84" cy="58" r="12" fill="#ffffff"/>
+    <circle cx="45" cy="58" r="6.5" fill="#1b263b"/>
+    <circle cx="83" cy="58" r="6.5" fill="#1b263b"/>
+    <circle cx="47" cy="55" r="2.2" fill="#ffffff"/>
+    <circle cx="85" cy="55" r="2.2" fill="#ffffff"/>
+    <!-- Nose -->
+    <rect x="60" y="55" width="8" height="14" rx="4" fill="#ffffff"/>
+  </g>
+</svg>

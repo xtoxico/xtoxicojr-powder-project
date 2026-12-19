@@ -1,14 +1,32 @@
 # xtoxicojr powder project
 
-Sandbox 3D de físicas de partículas (vóxeles), química y electrónica inspirado en **The Powder Toy**, construido con **Godot 4.3+**.
+Sandbox 3D de físicas de partículas (vóxeles), química y electrónica inspirado en **The Powder Toy**, desarrollado por **XtoxicoJr & Xtoxico Team Developer** con **Godot 4.3+** y acelerador nativo **C++20 + OpenMP**.
 
-- **Versión actual:** `v0.7`
+- **Versión actual:** `v0.8.0`
 - **Demo Web en casa:** https://powder.antoniotirado.com
 - **Documentación técnica completa:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ---
 
-## Características principales (v0.7)
+## Instalación rápida en Linux (KDE Plasma & GNOME)
+
+Descarga e instala automáticamente la última release de GitHub con lanzador en el menú de aplicaciones (KDE y GNOME), comando `xtoxicojr-powder` y **auto-actualización integrada**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xtoxico/xtoxicojr-powder-project/main/tools/install_linux.sh | bash
+```
+
+O desde un clon local del repositorio:
+
+```bash
+./tools/install_linux.sh --desktop
+```
+
+Para desinstalar: `~/.local/share/xtoxicojr-powder/install_linux.sh --uninstall`.
+
+---
+
+## Características principales (v0.8.0)
 
 ### Más de 158 materiales simulables en 3D
 - **40 materiales clásicos de sandbox** organizados en 6 filtros (*Todos / Básicos / Lab / Tech-Música / Nuclear / Vida-FX*):
