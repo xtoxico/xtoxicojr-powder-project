@@ -1,7 +1,7 @@
 class_name CameraRig
 extends Node3D
 
-## Cámara orbital suave alrededor de la pecera 3D, con sacudida en explosiones.
+## Cámara orbital suave alrededor de la pecera 3D, con sacudida y gestos táctiles (tablet/móvil).
 
 @export var world_path: NodePath = ^"../VoxelWorld"
 @export var default_yaw: float = -0.65
@@ -18,6 +18,11 @@ var _distance: float = 52.0
 var _target: Vector3 = Vector3(16.0, 14.0, 16.0)
 var _dragging: bool = false
 var _shake_amount: float = 0.0
+
+# Soporte táctil (2 dedos: orbitar + pellizcar zoom)
+var _touches: Dictionary = {}
+var _prev_pinch_dist: float = 0.0
+var _prev_mid: Vector2 = Vector2.ZERO
 
 @onready var _camera: Camera3D = $Camera3D
 
@@ -61,6 +66,12 @@ func _is_typing_in_ui() -> bool:
 	return focused is LineEdit or focused is TextEdit
 
 
+func _sync_touch_block() -> void:
+	var world: VoxelWorld = get_node_or_null(world_path) as VoxelWorld
+	if world != null:
+		world.touch_block_paint = _touches.size() >= 2
+
+
 func _process(delta: float) -> void:
 	var changed: bool = false
 
@@ -91,6 +102,39 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var st: InputEventScreenTouch = event
+		if st.pressed:
+			_touches[st.index] = st.position
+		else:
+			_touches.erase(st.index)
+		_sync_touch_block()
+		if _touches.size() == 2:
+			var pts: Array = _touches.values()
+			_prev_pinch_dist = (pts[0] as Vector2).distance_to(pts[1] as Vector2)
+			_prev_mid = ((pts[0] as Vector2) + (pts[1] as Vector2)) * 0.5
+		return
+
+	if event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event
+		_touches[sd.index] = sd.position
+		if _touches.size() == 2:
+			var pts: Array = _touches.values()
+			var p0: Vector2 = pts[0]
+			var p1: Vector2 = pts[1]
+			var cur_dist: float = p0.distance_to(p1)
+			var cur_mid: Vector2 = (p0 + p1) * 0.5
+			if _prev_pinch_dist > 10.0 and cur_dist > 10.0:
+				var ratio: float = _prev_pinch_dist / cur_dist
+				_distance = clampf(_distance * ratio, min_distance, max_distance)
+			var delta_mid: Vector2 = cur_mid - _prev_mid
+			_yaw -= delta_mid.x * mouse_sensitivity * 1.1
+			_pitch = clampf(_pitch - delta_mid.y * mouse_sensitivity * 1.1, -1.42, -0.08)
+			_prev_pinch_dist = cur_dist
+			_prev_mid = cur_mid
+			_apply_transform()
+		return
+
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:

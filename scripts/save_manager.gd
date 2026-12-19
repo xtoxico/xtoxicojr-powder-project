@@ -1,52 +1,21 @@
 class_name SaveManager
 extends Object
 
-## Gestión de creaciones guardadas (Nuevo, Guardar, Cargar, Borrar) con compresión RLE.
-## Soporta tamaños de mapa variables, aux_data (Clonador/Bombas/Imanes) y temperaturas (°C).
+## Gestión de creaciones guardadas (Nuevo, Guardar, Cargar, Borrar) con RLE y miniaturas PNG.
 
 const SAVE_DIR: String = "user://creations"
 
 const TEMPLATES: Array[Dictionary] = [
-	{
-		"id": "demo",
-		"name": "Bandeja de prueba",
-		"description": "Bandeja de piedra con arena cayendo.",
-	},
-	{
-		"id": "empty",
-		"name": "Caja vacía",
-		"description": "Empieza desde cero con la pecera limpia.",
-	},
-	{
-		"id": "volcano",
-		"name": "Volcán 3D",
-		"description": "Montaña de piedra con cráter de lava y lago de agua.",
-	},
-	{
-		"id": "tnt_castle",
-		"name": "Castillo explosivo",
-		"description": "Torre de madera y piedra cargada de TNT lista para volar.",
-	},
-	{
-		"id": "acid_lab",
-		"name": "Laboratorio de Ácido",
-		"description": "Tanque de vidrio transparente con ácido sobre piedra y metal.",
-	},
-	{
-		"id": "detonator",
-		"name": "Circuito Detonador",
-		"description": "Cable de metal hasta un búnker de TNT: toca el extremo con Chispa.",
-	},
-	{
-		"id": "grav_mag_lab",
-		"name": "Gravedad e Imanes",
-		"description": "Elevador de gravedad con arena + imán aéreo con polvo de hierro.",
-	},
-	{
-		"id": "ice_garden",
-		"name": "Jardín helado",
-		"description": "Plantas, bloques de hielo y agua listos para experimentar.",
-	},
+	{"id": "demo", "name": "Bandeja de prueba", "description": "Bandeja de piedra con arena cayendo."},
+	{"id": "empty", "name": "Caja vacía", "description": "Empieza desde cero con la pecera limpia."},
+	{"id": "volcano", "name": "Volcán 3D", "description": "Montaña de piedra con cráter de lava y lago de agua."},
+	{"id": "tnt_castle", "name": "Castillo explosivo", "description": "Torre de madera y piedra cargada de TNT."},
+	{"id": "acid_lab", "name": "Lab de Ácido", "description": "Tanque de vidrio transparente con ácido."},
+	{"id": "detonator", "name": "Circuito Detonador", "description": "Cable de metal hasta un búnker de TNT."},
+	{"id": "grav_mag_lab", "name": "Gravedad e Imanes", "description": "Elevador de gravedad + imán aéreo con hierro."},
+	{"id": "nuclear_reactor", "name": "Reactor Nuclear", "description": "Núcleo de Plutonio con agua y barras de Grafito."},
+	{"id": "laser_electronics", "name": "Láser y LEDs", "description": "Láser rebotando en espejo + Batería, Switch y LEDs."},
+	{"id": "ice_garden", "name": "Jardín helado", "description": "Plantas, bloques de hielo y agua."},
 ]
 
 
@@ -110,7 +79,6 @@ static func decode_rle(rle: Array, expected_size: int) -> PackedByteArray:
 
 
 static func encode_temp_rle(temps: PackedFloat32Array) -> Array:
-	# Cuantizamos a múltiplos de 5°C para mantener los archivos ultra compactos
 	var rle: Array = []
 	var n: int = temps.size()
 	if n == 0:
@@ -147,7 +115,19 @@ static func decode_temp_rle(rle: Array, expected_size: int) -> PackedFloat32Arra
 	return arr
 
 
-static func build_payload(display_name: String, world: VoxelWorld) -> Dictionary:
+static func decode_thumbnail_texture(b64: String) -> ImageTexture:
+	if b64.is_empty():
+		return null
+	var raw: PackedByteArray = Marshalls.base64_to_raw(b64)
+	if raw.is_empty():
+		return null
+	var img := Image.new()
+	if img.load_png_from_buffer(raw) != OK:
+		return null
+	return ImageTexture.create_from_image(img)
+
+
+static func build_payload(display_name: String, world: VoxelWorld, thumbnail_b64: String = "") -> Dictionary:
 	var clean_name: String = display_name.strip_edges()
 	if clean_name.is_empty():
 		clean_name = "Mi creación"
@@ -160,7 +140,7 @@ static func build_payload(display_name: String, world: VoxelWorld) -> Dictionary
 
 	var now_str: String = Time.get_datetime_string_from_system(false, true)
 	return {
-		"version": 3,
+		"version": 4,
 		"id": file_id,
 		"name": clean_name,
 		"updated_at": now_str,
@@ -169,6 +149,7 @@ static func build_payload(display_name: String, world: VoxelWorld) -> Dictionary
 		"size_y": world.size_y,
 		"size_z": world.size_z,
 		"voxel_count": voxel_count,
+		"thumbnail": thumbnail_b64,
 		"rle": encode_rle(world.grid),
 		"aux_rle": encode_rle(world.aux_data),
 		"temp_rle": encode_temp_rle(world.temp),
@@ -189,7 +170,6 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 	if aux.size() != total:
 		aux.resize(total)
 		aux.fill(0)
-
 	var temps: PackedFloat32Array = decode_temp_rle(temp_rle, total) if not temp_rle.is_empty() else PackedFloat32Array()
 
 	return {
@@ -205,9 +185,9 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 	}
 
 
-static func save_creation(display_name: String, world: VoxelWorld) -> Dictionary:
+static func save_creation(display_name: String, world: VoxelWorld, thumbnail_b64: String = "") -> Dictionary:
 	_ensure_dir()
-	var payload: Dictionary = build_payload(display_name, world)
+	var payload: Dictionary = build_payload(display_name, world, thumbnail_b64)
 	var path: String = "%s/%s.json" % [SAVE_DIR, payload["id"]]
 
 	var file := FileAccess.open(path, FileAccess.WRITE)
@@ -228,17 +208,13 @@ static func load_creation(file_id: String) -> Dictionary:
 	var path: String = "%s/%s.json" % [SAVE_DIR, file_id]
 	if not FileAccess.file_exists(path):
 		return {"ok": false, "error": "No se encontró la creación."}
-
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return {"ok": false, "error": "No se pudo abrir la creación."}
-	var text: String = file.get_as_text()
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	file.close()
-
-	var parsed: Variant = JSON.parse_string(text)
 	if not (parsed is Dictionary):
 		return {"ok": false, "error": "Archivo de guardado dañado."}
-
 	return parse_payload(parsed, file_id)
 
 
@@ -273,6 +249,7 @@ static func list_creations() -> Array[Dictionary]:
 						"updated_at": str(d.get("updated_at", "")),
 						"timestamp": int(d.get("timestamp", 0)),
 						"voxel_count": int(d.get("voxel_count", 0)),
+						"thumbnail": str(d.get("thumbnail", "")),
 						"size_label": "%d×%d×%d" % [int(d.get("size_x", 32)), int(d.get("size_y", 32)), int(d.get("size_z", 32))],
 						"source": "local",
 					})

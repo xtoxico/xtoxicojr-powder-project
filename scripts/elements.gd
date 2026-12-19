@@ -1,7 +1,7 @@
 class_name Elements
 extends Object
 
-## Definición de todos los elementos de "xtoxicojr powder project" (v0.4 Pro Lab).
+## Definición de todos los elementos de "xtoxicojr powder project" (v0.5).
 
 const EMPTY: int = 0
 const SAND: int = 1
@@ -26,6 +26,15 @@ const NITROGEN: int = 19
 const GPUMP: int = 20
 const MAGNET: int = 21
 const IRON_DUST: int = 22
+const PLUTONIUM: int = 23
+const NEUTRON: int = 24
+const GRAPHITE: int = 25
+const LASER: int = 26
+const PHOTON: int = 27
+const MIRROR: int = 28
+const BATTERY: int = 29
+const SWITCH: int = 30
+const LED: int = 31
 
 const AMBIENT_TEMP: float = 22.0
 
@@ -40,376 +49,214 @@ enum Category {
 
 const DATA: Dictionary = {
 	EMPTY: {
-		"name": "Borrar",
-		"key": "0",
-		"category": Category.EMPTY,
-		"color": Color(0.25, 0.25, 0.28, 1.0),
-		"variation": 0.0,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.05,
+		"name": "Borrar", "key": "0", "tab": "all",
+		"category": Category.EMPTY, "color": Color(0.25, 0.25, 0.28, 1.0), "variation": 0.0,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.05,
 	},
 	SAND: {
-		"name": "Arena",
-		"key": "1",
-		"category": Category.POWDER,
-		"color": Color(0.92, 0.78, 0.42, 1.0),
-		"variation": 0.08,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.14,
+		"name": "Arena", "key": "1", "tab": "basic",
+		"category": Category.POWDER, "color": Color(0.92, 0.78, 0.42, 1.0), "variation": 0.08,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.14,
 	},
 	STONE: {
-		"name": "Piedra",
-		"key": "2",
-		"category": Category.SOLID,
-		"color": Color(0.50, 0.53, 0.58, 1.0),
-		"variation": 0.07,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.16,
+		"name": "Piedra", "key": "2", "tab": "basic",
+		"category": Category.SOLID, "color": Color(0.50, 0.53, 0.58, 1.0), "variation": 0.07,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.16,
 	},
 	WATER: {
-		"name": "Agua",
-		"key": "3",
-		"category": Category.LIQUID,
-		"color": Color(0.18, 0.56, 0.92, 1.0),
-		"variation": 0.05,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": 20.0,
-		"conductivity": 0.25,
+		"name": "Agua", "key": "3", "tab": "basic",
+		"category": Category.LIQUID, "color": Color(0.18, 0.56, 0.92, 1.0), "variation": 0.05,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 20.0, "conductivity": 0.25,
 	},
 	WOOD: {
-		"name": "Madera",
-		"key": "4",
-		"category": Category.SOLID,
-		"color": Color(0.49, 0.30, 0.16, 1.0),
-		"variation": 0.07,
-		"flammable": true,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.08,
+		"name": "Madera", "key": "4", "tab": "basic",
+		"category": Category.SOLID, "color": Color(0.49, 0.30, 0.16, 1.0), "variation": 0.07,
+		"flammable": true, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.08,
 	},
 	FIRE: {
-		"name": "Fuego",
-		"key": "5",
-		"category": Category.GAS,
-		"color": Color(1.0, 0.42, 0.10, 1.0),
-		"variation": 0.18,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 850.0,
-		"conductivity": 0.35,
+		"name": "Fuego", "key": "5", "tab": "basic",
+		"category": Category.GAS, "color": Color(1.0, 0.42, 0.10, 1.0), "variation": 0.18,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 850.0, "conductivity": 0.35,
 	},
 	SMOKE: {
-		"name": "Humo",
-		"key": "6",
-		"category": Category.GAS,
-		"color": Color(0.32, 0.34, 0.38, 1.0),
-		"variation": 0.06,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 120.0,
-		"conductivity": 0.10,
+		"name": "Humo", "key": "6", "tab": "basic",
+		"category": Category.GAS, "color": Color(0.32, 0.34, 0.38, 1.0), "variation": 0.06,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 120.0, "conductivity": 0.10,
 	},
 	LAVA: {
-		"name": "Lava",
-		"key": "7",
-		"category": Category.LIQUID,
-		"color": Color(1.0, 0.28, 0.04, 1.0),
-		"variation": 0.15,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 1250.0,
-		"conductivity": 0.30,
+		"name": "Lava", "key": "7", "tab": "basic",
+		"category": Category.LIQUID, "color": Color(1.0, 0.28, 0.04, 1.0), "variation": 0.15,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 1250.0, "conductivity": 0.30,
 	},
 	TNT: {
-		"name": "TNT",
-		"key": "8",
-		"category": Category.SOLID,
-		"color": Color(0.84, 0.14, 0.18, 1.0),
-		"variation": 0.06,
-		"flammable": false,
-		"explosive": true,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.12,
+		"name": "TNT", "key": "8", "tab": "basic",
+		"category": Category.SOLID, "color": Color(0.84, 0.14, 0.18, 1.0), "variation": 0.06,
+		"flammable": false, "explosive": true, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.12,
 	},
 	ICE: {
-		"name": "Hielo",
-		"key": "9",
-		"category": Category.SOLID,
-		"color": Color(0.64, 0.89, 0.98, 1.0),
-		"variation": 0.05,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": -18.0,
-		"conductivity": 0.22,
+		"name": "Hielo", "key": "9", "tab": "basic",
+		"category": Category.SOLID, "color": Color(0.64, 0.89, 0.98, 1.0), "variation": 0.05,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": -18.0, "conductivity": 0.22,
 	},
 	PLANT: {
-		"name": "Planta",
-		"key": "P",
-		"category": Category.SOLID,
-		"color": Color(0.22, 0.72, 0.28, 1.0),
-		"variation": 0.10,
-		"flammable": true,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.10,
-	},
-	CLONE: {
-		"name": "Clonador",
-		"key": "K",
-		"category": Category.SPECIAL,
-		"color": Color(0.98, 0.84, 0.16, 1.0),
-		"variation": 0.05,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.05,
-	},
-	VOID: {
-		"name": "Agujero N.",
-		"key": "V",
-		"category": Category.SPECIAL,
-		"color": Color(0.14, 0.04, 0.22, 1.0),
-		"variation": 0.04,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.02,
-	},
-	ACID: {
-		"name": "Ácido",
-		"key": "X",
-		"category": Category.LIQUID,
-		"color": Color(0.42, 0.98, 0.18, 1.0),
-		"variation": 0.10,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 35.0,
-		"conductivity": 0.20,
-	},
-	GLASS: {
-		"name": "Vidrio",
-		"key": "G",
-		"category": Category.SOLID,
-		"color": Color(0.70, 0.92, 0.98, 0.36),
-		"variation": 0.03,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": true,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.10,
-	},
-	METAL: {
-		"name": "Metal",
-		"key": "T",
-		"category": Category.SOLID,
-		"color": Color(0.62, 0.67, 0.74, 1.0),
-		"variation": 0.05,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.55,
-	},
-	SPARK: {
-		"name": "Chispa",
-		"key": "Z",
-		"category": Category.GAS,
-		"color": Color(1.0, 0.96, 0.35, 1.0),
-		"variation": 0.12,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": true,
-		"default_temp": 1600.0,
-		"conductivity": 0.40,
+		"name": "Planta", "key": "P", "tab": "basic",
+		"category": Category.SOLID, "color": Color(0.22, 0.72, 0.28, 1.0), "variation": 0.10,
+		"flammable": true, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.10,
 	},
 	OIL: {
-		"name": "Aceite",
-		"key": "O",
-		"category": Category.LIQUID,
-		"color": Color(0.28, 0.19, 0.11, 1.0),
-		"variation": 0.05,
-		"flammable": true,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.14,
+		"name": "Aceite", "key": "O", "tab": "basic",
+		"category": Category.LIQUID, "color": Color(0.28, 0.19, 0.11, 1.0), "variation": 0.05,
+		"flammable": true, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.14,
 	},
 	GUNPOWDER: {
-		"name": "Pólvora",
-		"key": "B",
-		"category": Category.POWDER,
-		"color": Color(0.22, 0.22, 0.25, 1.0),
-		"variation": 0.06,
-		"flammable": false,
-		"explosive": true,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": true,
-		"default_temp": 22.0,
-		"conductivity": 0.12,
+		"name": "Pólvora", "key": "B", "tab": "basic",
+		"category": Category.POWDER, "color": Color(0.22, 0.22, 0.25, 1.0), "variation": 0.06,
+		"flammable": false, "explosive": true, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": true, "default_temp": 22.0, "conductivity": 0.12,
+	},
+	ACID: {
+		"name": "Ácido", "key": "X", "tab": "lab",
+		"category": Category.LIQUID, "color": Color(0.42, 0.98, 0.18, 1.0), "variation": 0.10,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 35.0, "conductivity": 0.20,
+	},
+	GLASS: {
+		"name": "Vidrio", "key": "G", "tab": "lab",
+		"category": Category.SOLID, "color": Color(0.70, 0.92, 0.98, 0.36), "variation": 0.03,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": true,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.10,
 	},
 	NITROGEN: {
-		"name": "Nitrógeno",
-		"key": "N",
-		"category": Category.LIQUID,
-		"color": Color(0.45, 0.84, 1.0, 1.0),
-		"variation": 0.08,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": -196.0,
-		"conductivity": 0.42,
+		"name": "Nitrógeno", "key": "N", "tab": "lab",
+		"category": Category.LIQUID, "color": Color(0.45, 0.84, 1.0, 1.0), "variation": 0.08,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": -196.0, "conductivity": 0.42,
+	},
+	CLONE: {
+		"name": "Clonador", "key": "K", "tab": "lab",
+		"category": Category.SPECIAL, "color": Color(0.98, 0.84, 0.16, 1.0), "variation": 0.05,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.05,
+	},
+	VOID: {
+		"name": "Agujero N.", "key": "V", "tab": "lab",
+		"category": Category.SPECIAL, "color": Color(0.14, 0.04, 0.22, 1.0), "variation": 0.04,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.02,
 	},
 	GPUMP: {
-		"name": "Bomba Grav.",
-		"key": "U",
-		"category": Category.SPECIAL,
-		"color": Color(0.68, 0.28, 0.98, 1.0),
-		"variation": 0.06,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.08,
+		"name": "Bomba Grav.", "key": "U", "tab": "lab",
+		"category": Category.SPECIAL, "color": Color(0.68, 0.28, 0.98, 1.0), "variation": 0.06,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.08,
 	},
 	MAGNET: {
-		"name": "Imán",
-		"key": "I",
-		"category": Category.SPECIAL,
-		"color": Color(0.92, 0.16, 0.42, 1.0),
-		"variation": 0.04,
-		"flammable": false,
-		"explosive": false,
-		"emissive": true,
-		"translucent": false,
-		"acid_proof": true,
-		"magnetic": false,
-		"default_temp": 22.0,
-		"conductivity": 0.35,
+		"name": "Imán", "key": "I", "tab": "lab",
+		"category": Category.SPECIAL, "color": Color(0.92, 0.16, 0.42, 1.0), "variation": 0.04,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.35,
 	},
 	IRON_DUST: {
-		"name": "Hierro Polvo",
-		"key": "J",
-		"category": Category.POWDER,
-		"color": Color(0.48, 0.50, 0.56, 1.0),
-		"variation": 0.08,
-		"flammable": false,
-		"explosive": false,
-		"emissive": false,
-		"translucent": false,
-		"acid_proof": false,
-		"magnetic": true,
-		"default_temp": 22.0,
-		"conductivity": 0.50,
+		"name": "Hierro Polvo", "key": "J", "tab": "lab",
+		"category": Category.POWDER, "color": Color(0.48, 0.50, 0.56, 1.0), "variation": 0.08,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": true, "default_temp": 22.0, "conductivity": 0.50,
+	},
+	METAL: {
+		"name": "Metal", "key": "T", "tab": "tech",
+		"category": Category.SOLID, "color": Color(0.62, 0.67, 0.74, 1.0), "variation": 0.05,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.55,
+	},
+	SPARK: {
+		"name": "Chispa", "key": "Z", "tab": "tech",
+		"category": Category.GAS, "color": Color(1.0, 0.96, 0.35, 1.0), "variation": 0.12,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": true, "default_temp": 1600.0, "conductivity": 0.40,
+	},
+	BATTERY: {
+		"name": "Batería", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.74, 0.94, 0.18, 1.0), "variation": 0.04,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 28.0, "conductivity": 0.30,
+	},
+	SWITCH: {
+		"name": "Interruptor", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.75, 0.42, 0.18, 1.0), "variation": 0.03,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.25,
+	},
+	LED: {
+		"name": "LED RGB", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.24, 0.28, 0.34, 1.0), "variation": 0.03,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.20,
+	},
+	PLUTONIUM: {
+		"name": "Plutonio", "key": "", "tab": "nuclear",
+		"category": Category.POWDER, "color": Color(0.28, 0.88, 0.34, 1.0), "variation": 0.10,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 65.0, "conductivity": 0.35,
+	},
+	NEUTRON: {
+		"name": "Neutrón", "key": "", "tab": "nuclear",
+		"category": Category.GAS, "color": Color(0.55, 0.95, 1.0, 1.0), "variation": 0.10,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 180.0, "conductivity": 0.10,
+	},
+	GRAPHITE: {
+		"name": "Grafito", "key": "", "tab": "nuclear",
+		"category": Category.SOLID, "color": Color(0.20, 0.22, 0.28, 1.0), "variation": 0.04,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.40,
+	},
+	LASER: {
+		"name": "Láser", "key": "", "tab": "nuclear",
+		"category": Category.SPECIAL, "color": Color(0.96, 0.12, 0.28, 1.0), "variation": 0.04,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 30.0, "conductivity": 0.20,
+	},
+	PHOTON: {
+		"name": "Fotón", "key": "", "tab": "nuclear",
+		"category": Category.GAS, "color": Color(1.0, 0.22, 0.32, 1.0), "variation": 0.12,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 450.0, "conductivity": 0.05,
+	},
+	MIRROR: {
+		"name": "Espejo", "key": "", "tab": "nuclear",
+		"category": Category.SOLID, "color": Color(0.84, 0.92, 1.0, 1.0), "variation": 0.02,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.25,
 	},
 }
 
 const PALETTE_ORDER: Array[int] = [
-	SAND,
-	STONE,
-	WATER,
-	WOOD,
-	FIRE,
-	SMOKE,
-	LAVA,
-	TNT,
-	ICE,
-	PLANT,
-	CLONE,
-	VOID,
-	ACID,
-	GLASS,
-	METAL,
-	SPARK,
-	OIL,
-	GUNPOWDER,
-	NITROGEN,
-	GPUMP,
-	MAGNET,
-	IRON_DUST,
+	SAND, STONE, WATER, WOOD, FIRE, SMOKE, LAVA, TNT, ICE, PLANT, OIL, GUNPOWDER,
+	ACID, GLASS, NITROGEN, CLONE, VOID, GPUMP, MAGNET, IRON_DUST,
+	METAL, SPARK, BATTERY, SWITCH, LED,
+	PLUTONIUM, NEUTRON, GRAPHITE, LASER, PHOTON, MIRROR,
 	EMPTY,
+]
+
+const DIR_6: Array[Vector3i] = [
+	Vector3i(1, 0, 0),   # 0: +X
+	Vector3i(-1, 0, 0),  # 1: -X
+	Vector3i(0, 1, 0),   # 2: +Y
+	Vector3i(0, -1, 0),  # 3: -Y
+	Vector3i(0, 0, 1),   # 4: +Z
+	Vector3i(0, 0, -1),  # 5: -Z
 ]
 
 
@@ -426,7 +273,6 @@ static func is_magnetic(element_id: int) -> bool:
 
 
 static func get_thermal_color(temp_c: float) -> Color:
-	# Mapa de color infrarrojo real: -200°C (azul oscuro) -> 0°C (cian) -> 22°C (verde) -> 350°C (amarillo) -> 900°C (rojo) -> 1600°C+ (blanco)
 	if temp_c <= -100.0:
 		var t: float = clampf((temp_c + 250.0) / 150.0, 0.0, 1.0)
 		return Color(0.05, 0.08, 0.38).lerp(Color(0.08, 0.38, 0.92), t)
@@ -451,27 +297,36 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 	var base: Color = info["color"]
 	var variation: float = info["variation"]
 
-	# Metal electrificado brilla amarillo eléctrico
 	if element_id == METAL and aux >= 4:
 		return Color(1.0, 0.94, 0.35, 1.0)
 	if element_id == METAL and aux > 0:
 		return Color(0.75, 0.78, 0.62, 1.0)
 
-	# Bomba de Gravedad cambia de color según su modo (0=Atraer púrpura, 1=Subir cian, 2=Repeler magenta)
+	if element_id == SWITCH:
+		if aux >= 1:
+			return Color(0.22, 0.95, 0.45, 1.0)
+		return base
+
+	if element_id == LED:
+		if aux > 0:
+			var hue: float = float(seed_byte) / 255.0
+			return Color.from_hsv(hue, 0.88, 1.0, 1.0)
+		return base
+
 	if element_id == GPUMP:
 		if aux == 1:
 			return Color(0.14, 0.88, 0.96, 1.0)
 		if aux == 2:
 			return Color(0.98, 0.36, 0.84, 1.0)
+		if aux == 3:
+			return Color(0.98, 0.72, 0.18, 1.0)
 		return base
 
-	# Imán: 0=Atraer rojo-fucsia, 1=Repeler azul eléctrico
 	if element_id == MAGNET:
 		if aux == 1:
 			return Color(0.18, 0.54, 1.0, 1.0)
 		return base
 
-	# Clonador muestra un tinte del elemento memorizado
 	if element_id == CLONE and aux != EMPTY and DATA.has(aux):
 		var target_col: Color = DATA[aux]["color"]
 		return base.lerp(target_col, 0.42)
@@ -508,7 +363,6 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 				1.0
 			)
 
-	# Incandescencia realista si un sólido/polvo está súper caliente (> 450°C)
 	if temp_c > 450.0 and not bool(info["emissive"]) and not bool(info["translucent"]):
 		var glow_t: float = clampf((temp_c - 450.0) / 900.0, 0.0, 0.75)
 		col = col.lerp(Color(1.0, 0.32, 0.06, 1.0), glow_t)
@@ -518,6 +372,10 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 
 static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> bool:
 	if element_id == METAL and aux >= 4:
+		return true
+	if element_id == SWITCH and aux >= 1:
+		return true
+	if element_id == LED and aux > 0:
 		return true
 	if temp_c > 650.0 and not is_translucent(element_id):
 		return true

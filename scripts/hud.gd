@@ -1,9 +1,8 @@
 extends CanvasLayer
 
-## Interfaz HUD v0.4 ("Pro Lab") para "xtoxicojr powder project".
-## Incluye: Paleta de 22 elementos + Borrar, Inspector térmico en vivo,
-## Pinceles Pro (Atómico a Macro, 5 formas), Editor de Propiedades (°C / Aux / Vida),
-## Vista Térmica, Tamaños de Mapa variables, Gravedad Global y Galería compartida.
+## Interfaz HUD v0.5 para "xtoxicojr powder project".
+## Incluye: Paleta con filtros (Básicos/Lab/Tech/Nuclear), Estampas 3D, Retos científicos,
+## Miniaturas reales en galería, Modo Foto + descarga PNG, Pinceles Pro y Propiedades °C.
 
 @export var world_path: NodePath = ^"../VoxelWorld"
 
@@ -26,7 +25,14 @@ const SHAPE_NAMES: Dictionary = {
 }
 
 var _world: VoxelWorld
+var _hud_main_nodes: Array[Control] = []
+var _photo_bar: PanelContainer
+var _photo_mode: bool = false
+
 var _element_buttons: Dictionary = {}
+var _palette_tab_buttons: Dictionary = {}
+var _active_palette_filter: String = "all"
+
 var _brush_preset_buttons: Dictionary = {}
 var _shape_buttons: Dictionary = {}
 var _tool_buttons: Dictionary = {}
@@ -38,6 +44,7 @@ var _tab_pages: Array[Control] = []
 
 var _project_label: Label
 var _stats_label: Label
+var _missions_btn: Button
 var _inspector_panel: PanelContainer
 var _inspector_label: Label
 
@@ -65,27 +72,38 @@ var _pause_button: Button
 var _night_button: Button
 var _sound_button: Button
 
-# Modal de Creaciones + sincronización HTTP
+# Modales
 var _creations_overlay: ColorRect
 var _save_name_input: LineEdit
 var _saved_list_vbox: VBoxContainer
 var _sync_status_label: Label
+
+var _stamps_overlay: ColorRect
+var _stamp_name_input: LineEdit
+var _stamps_list_vbox: VBoxContainer
+
+var _missions_overlay: ColorRect
+var _missions_list_vbox: VBoxContainer
+
 var _toast_panel: PanelContainer
 var _toast_label: Label
 var _toast_timer: float = 0.0
 
-var _api_base: String = ""
+# HTTP Galería + Estampas compartidas
+var _api_origin: String = ""
 var _http_list: HTTPRequest
 var _http_action: HTTPRequest
+var _http_stamps: HTTPRequest
 var _http_action_kind: String = ""
 var _server_items: Array[Dictionary] = []
+var _server_stamps: Array[Dictionary] = []
 
 var _voxel_count: int = 0
 
 
 func _ready() -> void:
 	_world = get_node_or_null(world_path) as VoxelWorld
-	_api_base = _detect_api_base()
+	_api_origin = _detect_api_origin()
 	_setup_http()
 	_build_ui()
 
@@ -109,6 +127,8 @@ func _ready() -> void:
 		_world.world_resized.connect(_on_world_resized)
 		_world.hover_info_changed.connect(_on_hover_info_changed)
 		_world.project_changed.connect(_on_project_changed)
+		_world.mission_completed.connect(_on_mission_completed)
+		_world.missions_updated.connect(_on_missions_updated)
 
 		_on_world_resized(_world.size_x, _world.size_y, _world.size_z)
 		_on_element_changed(_world.current_element)
@@ -126,30 +146,34 @@ func _ready() -> void:
 		_on_thermal_view_changed(_world.thermal_view)
 		_on_sound_enabled_changed(_world.is_sound_enabled())
 		_on_cursor_lock_changed(_world.cursor_locked)
+		_on_missions_updated(_world.mission_progress)
 		_on_project_changed(_world.current_project_name, "")
 		_update_aux_buttons(_world.prop_aux)
 
 
-func _detect_api_base() -> String:
+func _detect_api_origin() -> String:
 	if OS.has_feature("web"):
 		var origin: Variant = JavaScriptBridge.eval("window.location.origin", true)
 		if origin is String and not origin.is_empty():
-			return origin + "/api/creations"
+			return origin
 	return ""
 
 
 func _setup_http() -> void:
 	_http_list = HTTPRequest.new()
-	_http_list.name = "HttpList"
 	_http_list.timeout = 8.0
 	_http_list.request_completed.connect(_on_http_list_completed)
 	add_child(_http_list)
 
 	_http_action = HTTPRequest.new()
-	_http_action.name = "HttpAction"
 	_http_action.timeout = 10.0
 	_http_action.request_completed.connect(_on_http_action_completed)
 	add_child(_http_action)
+
+	_http_stamps = HTTPRequest.new()
+	_http_stamps.timeout = 8.0
+	_http_stamps.request_completed.connect(_on_http_stamps_completed)
+	add_child(_http_stamps)
 
 
 func _process(delta: float) -> void:
@@ -166,8 +190,17 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE and _creations_overlay != null and _creations_overlay.visible:
-			_set_creations_open(false)
+		if event.keycode == KEY_F9:
+			_set_photo_mode(not _photo_mode)
+		elif event.keycode == KEY_ESCAPE:
+			if _photo_mode:
+				_set_photo_mode(false)
+			elif _creations_overlay != null and _creations_overlay.visible:
+				_set_creations_open(false)
+			elif _stamps_overlay != null and _stamps_overlay.visible:
+				_set_stamps_open(false)
+			elif _missions_overlay != null and _missions_overlay.visible:
+				_set_missions_open(false)
 
 
 func _make_panel_style(
@@ -218,15 +251,16 @@ func _build_ui() -> void:
 	add_child(root)
 
 	# ==========================================================================
-	# Panel izquierdo: Título, stats y paleta desplazable de 23 elementos
+	# Panel izquierdo: Título, filtros de categoría y paleta de 32 botones
 	# ==========================================================================
 	var left_panel := PanelContainer.new()
 	left_panel.position = Vector2(12, 12)
-	left_panel.custom_minimum_size = Vector2(272, 0)
-	left_panel.size = Vector2(272, 540)
+	left_panel.custom_minimum_size = Vector2(276, 0)
+	left_panel.size = Vector2(276, 560)
 	left_panel.add_theme_stylebox_override("panel", _make_panel_style())
 	left_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(left_panel)
+	_hud_main_nodes.append(left_panel)
 
 	var left_vbox := VBoxContainer.new()
 	left_vbox.add_theme_constant_override("separation", 5)
@@ -250,11 +284,32 @@ func _build_ui() -> void:
 	_stats_label.add_theme_color_override("font_color", Color(0.72, 0.78, 0.90, 1.0))
 	left_vbox.add_child(_stats_label)
 
-	left_vbox.add_child(HSeparator.new())
+	# Filtros de categoría de elementos
+	var filter_row := HBoxContainer.new()
+	filter_row.add_theme_constant_override("separation", 3)
+	left_vbox.add_child(filter_row)
+	for fitem in [
+		{"id": "all", "name": "Todos"},
+		{"id": "basic", "name": "Básicos"},
+		{"id": "lab", "name": "Lab"},
+		{"id": "tech", "name": "Tech"},
+		{"id": "nuclear", "name": "Nuclear"},
+	]:
+		var fid: String = fitem["id"]
+		var fb := Button.new()
+		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fb.text = fitem["name"]
+		fb.add_theme_font_size_override("font_size", 10)
+		fb.focus_mode = Control.FOCUS_NONE
+		fb.pressed.connect(func() -> void:
+			_apply_palette_filter(fid)
+		)
+		filter_row.add_child(fb)
+		_palette_tab_buttons[fid] = fb
 
 	var pal_scroll := ScrollContainer.new()
 	pal_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pal_scroll.custom_minimum_size = Vector2(252, 420)
+	pal_scroll.custom_minimum_size = Vector2(256, 420)
 	left_vbox.add_child(pal_scroll)
 
 	var elem_grid := GridContainer.new()
@@ -266,9 +321,10 @@ func _build_ui() -> void:
 	for elem_id in Elements.PALETTE_ORDER:
 		var info: Dictionary = Elements.DATA[elem_id]
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(120, 27)
+		btn.custom_minimum_size = Vector2(122, 27)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.text = "   [%s] %s" % [info["key"], info["name"]]
+		var kstr: String = str(info["key"])
+		btn.text = ("   [%s] %s" % [kstr, info["name"]]) if not kstr.is_empty() else ("    %s" % info["name"])
 		btn.add_theme_font_size_override("font_size", 11)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.pressed.connect(func() -> void:
@@ -280,20 +336,22 @@ func _build_ui() -> void:
 		var sw_col: Color = info["color"]
 		swatch.color = Color(sw_col.r, sw_col.g, sw_col.b, maxf(sw_col.a, 0.65))
 		swatch.position = Vector2(5, 6)
-		swatch.size = Vector2(12, 15)
+		swatch.size = Vector2(11, 15)
 		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(swatch)
 
 		elem_grid.add_child(btn)
 		_element_buttons[elem_id] = btn
 
+	_apply_palette_filter("all")
+
 	# ==========================================================================
 	# Inspector térmico en vivo (superior centro) + Toast
 	# ==========================================================================
 	_inspector_panel = PanelContainer.new()
 	_inspector_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_inspector_panel.offset_left = -220
-	_inspector_panel.offset_right = 220
+	_inspector_panel.offset_left = -230
+	_inspector_panel.offset_right = 230
 	_inspector_panel.offset_top = 12
 	_inspector_panel.offset_bottom = 42
 	_inspector_panel.add_theme_stylebox_override(
@@ -303,6 +361,7 @@ func _build_ui() -> void:
 	_inspector_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_inspector_panel.visible = false
 	root.add_child(_inspector_panel)
+	_hud_main_nodes.append(_inspector_panel)
 
 	_inspector_label = Label.new()
 	_inspector_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -312,13 +371,13 @@ func _build_ui() -> void:
 
 	_toast_panel = PanelContainer.new()
 	_toast_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_toast_panel.offset_left = -190
-	_toast_panel.offset_right = 190
+	_toast_panel.offset_left = -220
+	_toast_panel.offset_right = 220
 	_toast_panel.offset_top = 48
-	_toast_panel.offset_bottom = 78
+	_toast_panel.offset_bottom = 80
 	_toast_panel.add_theme_stylebox_override(
 		"panel",
-		_make_panel_style(Color(0.11, 0.24, 0.18, 0.92), Color(0.32, 0.82, 0.56, 0.90))
+		_make_panel_style(Color(0.11, 0.24, 0.18, 0.94), Color(0.32, 0.82, 0.56, 0.90))
 	)
 	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_panel.visible = false
@@ -327,45 +386,91 @@ func _build_ui() -> void:
 	_toast_label = Label.new()
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_label.add_theme_font_size_override("font_size", 12)
-	_toast_label.add_theme_color_override("font_color", Color(0.88, 1.0, 0.93, 1.0))
+	_toast_label.add_theme_color_override("font_color", Color(0.92, 1.0, 0.95, 1.0))
 	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_panel.add_child(_toast_label)
 
 	# ==========================================================================
-	# Panel derecho con 3 pestañas: Pinceles Pro | Propiedades °C | Simulación
+	# Panel derecho con Creaciones, Estampas, Retos, Foto y 3 pestañas Pro
 	# ==========================================================================
 	var right_panel := PanelContainer.new()
 	right_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	right_panel.offset_left = -302
+	right_panel.offset_left = -308
 	right_panel.offset_top = 12
 	right_panel.offset_right = -12
-	right_panel.offset_bottom = 568
+	right_panel.offset_bottom = 605
 	right_panel.add_theme_stylebox_override("panel", _make_panel_style())
 	right_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(right_panel)
+	_hud_main_nodes.append(right_panel)
 
 	var right_vbox := VBoxContainer.new()
-	right_vbox.add_theme_constant_override("separation", 6)
+	right_vbox.add_theme_constant_override("separation", 5)
 	right_panel.add_child(right_vbox)
 
+	# Fila 1: Creaciones | Estampas 3D
+	var top_row1 := HBoxContainer.new()
+	top_row1.add_theme_constant_override("separation", 5)
+	right_vbox.add_child(top_row1)
+
 	var creations_btn := Button.new()
-	creations_btn.text = "Creaciones y Mapas (Nuevo / Guardar / Cargar)"
+	creations_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	creations_btn.text = "Creaciones / Mapas"
 	creations_btn.add_theme_font_size_override("font_size", 11)
 	creations_btn.focus_mode = Control.FOCUS_NONE
 	creations_btn.add_theme_stylebox_override(
 		"normal",
 		_make_accent_style(Color(0.18, 0.42, 0.72, 0.95), Color(0.45, 0.72, 1.0, 1.0))
 	)
-	creations_btn.add_theme_stylebox_override(
-		"hover",
-		_make_accent_style(Color(0.24, 0.50, 0.84, 0.98), Color(0.65, 0.85, 1.0, 1.0))
-	)
 	creations_btn.pressed.connect(func() -> void:
 		_set_creations_open(true)
 	)
-	right_vbox.add_child(creations_btn)
+	top_row1.add_child(creations_btn)
 
-	# Fila rápida siempre visible: Reiniciar | Deshacer
+	var stamps_btn := Button.new()
+	stamps_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stamps_btn.text = "Estampas 3D"
+	stamps_btn.add_theme_font_size_override("font_size", 11)
+	stamps_btn.focus_mode = Control.FOCUS_NONE
+	stamps_btn.add_theme_stylebox_override(
+		"normal",
+		_make_accent_style(Color(0.16, 0.48, 0.40, 0.95), Color(0.36, 0.88, 0.72, 1.0))
+	)
+	stamps_btn.pressed.connect(func() -> void:
+		_set_stamps_open(true)
+	)
+	top_row1.add_child(stamps_btn)
+
+	# Fila 2: Retos | Modo Foto
+	var top_row2 := HBoxContainer.new()
+	top_row2.add_theme_constant_override("separation", 5)
+	right_vbox.add_child(top_row2)
+
+	_missions_btn = Button.new()
+	_missions_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_missions_btn.text = "Retos (0/8)"
+	_missions_btn.add_theme_font_size_override("font_size", 11)
+	_missions_btn.focus_mode = Control.FOCUS_NONE
+	_missions_btn.add_theme_stylebox_override(
+		"normal",
+		_make_accent_style(Color(0.46, 0.34, 0.12, 0.95), Color(0.98, 0.80, 0.28, 1.0))
+	)
+	_missions_btn.pressed.connect(func() -> void:
+		_set_missions_open(true)
+	)
+	top_row2.add_child(_missions_btn)
+
+	var photo_btn := Button.new()
+	photo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	photo_btn.text = "Modo Foto [F9]"
+	photo_btn.add_theme_font_size_override("font_size", 11)
+	photo_btn.focus_mode = Control.FOCUS_NONE
+	photo_btn.pressed.connect(func() -> void:
+		_set_photo_mode(true)
+	)
+	top_row2.add_child(photo_btn)
+
+	# Fila 3: Reiniciar | Deshacer
 	var quick_row := HBoxContainer.new()
 	quick_row.add_theme_constant_override("separation", 5)
 	right_vbox.add_child(quick_row)
@@ -392,7 +497,7 @@ func _build_ui() -> void:
 	)
 	quick_row.add_child(undo_btn)
 
-	# Selector de pestañas
+	# Pestañas
 	var tab_bar := HBoxContainer.new()
 	tab_bar.add_theme_constant_override("separation", 4)
 	right_vbox.add_child(tab_bar)
@@ -413,7 +518,6 @@ func _build_ui() -> void:
 
 	right_vbox.add_child(HSeparator.new())
 
-	# Construir las 3 páginas
 	_tab_pages.append(_build_tab_brushes())
 	_tab_pages.append(_build_tab_properties())
 	_tab_pages.append(_build_tab_simulation())
@@ -422,27 +526,70 @@ func _build_ui() -> void:
 	_select_tab(0)
 
 	# ==========================================================================
-	# Barra inferior de controles
+	# Barra inferior de controles + Barra flotante de Modo Foto
 	# ==========================================================================
 	var bottom_panel := PanelContainer.new()
 	bottom_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_panel.offset_left = -465
-	bottom_panel.offset_right = 465
-	bottom_panel.offset_top = -38
-	bottom_panel.offset_bottom = -8
+	bottom_panel.offset_left = -475
+	bottom_panel.offset_right = 475
+	bottom_panel.offset_top = -36
+	bottom_panel.offset_bottom = -6
 	bottom_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.14, 0.78)))
 	bottom_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bottom_panel)
+	_hud_main_nodes.append(bottom_panel)
 
 	var help_label := Label.new()
 	help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help_label.text = "Clic Izq: Pintar  •  Clic Der/WASD: Girar  •  Rueda: Zoom  •  Y: Bloquear cursor  •  F: Forma  •  H: Térmica  •  L: Noche  •  F2: Reiniciar"
+	help_label.text = "Clic Izq: Pintar  •  Shift+Clic: Interruptor/Girar Láser  •  Clic Der/2 Dedos: Girar  •  Y: Fijar cursor  •  H: Térmica  •  F9: Foto"
 	help_label.add_theme_font_size_override("font_size", 11)
 	help_label.add_theme_color_override("font_color", Color(0.82, 0.87, 0.95, 0.92))
 	help_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom_panel.add_child(help_label)
 
+	# Barra discreta de Modo Foto
+	_photo_bar = PanelContainer.new()
+	_photo_bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_photo_bar.offset_left = -290
+	_photo_bar.offset_right = -14
+	_photo_bar.offset_top = -54
+	_photo_bar.offset_bottom = -12
+	_photo_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.88)))
+	_photo_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	_photo_bar.visible = false
+	root.add_child(_photo_bar)
+
+	var p_row := HBoxContainer.new()
+	p_row.add_theme_constant_override("separation", 8)
+	_photo_bar.add_child(p_row)
+
+	var dl_btn := Button.new()
+	dl_btn.text = "Descargar PNG"
+	dl_btn.focus_mode = Control.FOCUS_NONE
+	dl_btn.pressed.connect(_download_screenshot_png)
+	p_row.add_child(dl_btn)
+
+	var exit_photo_btn := Button.new()
+	exit_photo_btn.text = "Volver [F9 / Esc]"
+	exit_photo_btn.focus_mode = Control.FOCUS_NONE
+	exit_photo_btn.pressed.connect(func() -> void:
+		_set_photo_mode(false)
+	)
+	p_row.add_child(exit_photo_btn)
+
 	_build_creations_modal(root)
+	_build_stamps_modal(root)
+	_build_missions_modal(root)
+
+
+func _apply_palette_filter(filter_id: String) -> void:
+	_active_palette_filter = filter_id
+	for k in _palette_tab_buttons:
+		_style_active_btn(_palette_tab_buttons[k], k == filter_id, Color(0.45, 0.78, 1.0, 1.0))
+	for elem_id in _element_buttons:
+		var btn: Button = _element_buttons[elem_id]
+		var tab: String = str(Elements.DATA[elem_id].get("tab", "basic"))
+		btn.visible = (filter_id == "all" or tab == filter_id or elem_id == Elements.EMPTY)
 
 
 func _select_tab(index: int) -> void:
@@ -453,11 +600,11 @@ func _select_tab(index: int) -> void:
 
 func _build_tab_brushes() -> VBoxContainer:
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
+	box.add_theme_constant_override("separation", 5)
 
 	var sz_title := Label.new()
 	sz_title.text = "Tamaños Pro (Atómico a Macro)"
-	sz_title.add_theme_font_size_override("font_size", 12)
+	sz_title.add_theme_font_size_override("font_size", 11)
 	box.add_child(sz_title)
 
 	var preset_grid := GridContainer.new()
@@ -481,7 +628,7 @@ func _build_tab_brushes() -> VBoxContainer:
 		_brush_preset_buttons[rad] = pbtn
 
 	_brush_label = Label.new()
-	_brush_label.text = "Radio exacto: 1 (3×3×3)"
+	_brush_label.text = "Radio: 1 (3×3×3)"
 	_brush_label.add_theme_font_size_override("font_size", 11)
 	box.add_child(_brush_label)
 
@@ -499,7 +646,7 @@ func _build_tab_brushes() -> VBoxContainer:
 
 	var sh_title := Label.new()
 	sh_title.text = "Forma de pincel [F]"
-	sh_title.add_theme_font_size_override("font_size", 12)
+	sh_title.add_theme_font_size_override("font_size", 11)
 	box.add_child(sh_title)
 
 	var sh_grid := GridContainer.new()
@@ -509,11 +656,8 @@ func _build_tab_brushes() -> VBoxContainer:
 	box.add_child(sh_grid)
 
 	for sh_id in [
-		VoxelWorld.BRUSH_SPHERE,
-		VoxelWorld.BRUSH_CUBE,
-		VoxelWorld.BRUSH_HOLLOW,
-		VoxelWorld.BRUSH_CYLINDER,
-		VoxelWorld.BRUSH_SPRAY,
+		VoxelWorld.BRUSH_SPHERE, VoxelWorld.BRUSH_CUBE, VoxelWorld.BRUSH_HOLLOW,
+		VoxelWorld.BRUSH_CYLINDER, VoxelWorld.BRUSH_SPRAY,
 	]:
 		var sbtn := Button.new()
 		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -598,21 +742,22 @@ func _build_tab_brushes() -> VBoxContainer:
 
 func _build_tab_properties() -> VBoxContainer:
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
+	box.add_theme_constant_override("separation", 5)
 
 	var t_lbl := Label.new()
 	t_lbl.text = "Herramienta activa"
-	t_lbl.add_theme_font_size_override("font_size", 12)
+	t_lbl.add_theme_font_size_override("font_size", 11)
 	box.add_child(t_lbl)
 
 	var tool_grid := GridContainer.new()
 	tool_grid.columns = 2
-	tool_grid.add_theme_constant_override("h_separation", 5)
-	tool_grid.add_theme_constant_override("v_separation", 5)
+	tool_grid.add_theme_constant_override("h_separation", 4)
+	tool_grid.add_theme_constant_override("v_separation", 4)
 	box.add_child(tool_grid)
 
 	var tools: Array[Dictionary] = [
 		{"id": VoxelWorld.TOOL_PAINT, "name": "Pintar Material"},
+		{"id": VoxelWorld.TOOL_INTERACT, "name": "Activar / Girar"},
 		{"id": VoxelWorld.TOOL_HEAT, "name": "Calentar (+°C)"},
 		{"id": VoxelWorld.TOOL_COOL, "name": "Enfriar (-°C)"},
 		{"id": VoxelWorld.TOOL_PROP, "name": "Aplicar PROP"},
@@ -643,7 +788,6 @@ func _build_tab_properties() -> VBoxContainer:
 
 	box.add_child(HSeparator.new())
 
-	# Editor de Temperatura (°C)
 	var temp_row := HBoxContainer.new()
 	box.add_child(temp_row)
 
@@ -703,9 +847,8 @@ func _build_tab_properties() -> VBoxContainer:
 
 	box.add_child(HSeparator.new())
 
-	# Modo Aux (Bombas de Gravedad e Imanes)
 	_prop_apply_aux_cb = CheckBox.new()
-	_prop_apply_aux_cb.text = "Modo Bomba Grav. / Imán (Aux)"
+	_prop_apply_aux_cb.text = "Modo Bomba / Imán / Láser (Aux)"
 	_prop_apply_aux_cb.button_pressed = false
 	_prop_apply_aux_cb.add_theme_font_size_override("font_size", 11)
 	_prop_apply_aux_cb.focus_mode = Control.FOCUS_NONE
@@ -715,16 +858,18 @@ func _build_tab_properties() -> VBoxContainer:
 	)
 	box.add_child(_prop_apply_aux_cb)
 
-	var aux_row := HBoxContainer.new()
-	aux_row.add_theme_constant_override("separation", 4)
-	box.add_child(aux_row)
+	var aux_grid := GridContainer.new()
+	aux_grid.columns = 2
+	aux_grid.add_theme_constant_override("h_separation", 4)
+	aux_grid.add_theme_constant_override("v_separation", 4)
+	box.add_child(aux_grid)
 
-	var aux_modes: Array[Dictionary] = [
-		{"v": 0, "name": "0: Atraer"},
-		{"v": 1, "name": "1: Subir/Rep"},
-		{"v": 2, "name": "2: Repeler"},
-	]
-	for am in aux_modes:
+	for am in [
+		{"v": 0, "name": "0: Atraer / +X"},
+		{"v": 1, "name": "1: Subir / -X"},
+		{"v": 2, "name": "2: Repeler / +Y"},
+		{"v": 3, "name": "3: Eléctr. / -Y"},
+	]:
 		var av: int = int(am["v"])
 		var ab := Button.new()
 		ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -736,10 +881,9 @@ func _build_tab_properties() -> VBoxContainer:
 				_world.prop_aux = av
 			_update_aux_buttons(av)
 		)
-		aux_row.add_child(ab)
+		aux_grid.add_child(ab)
 		_aux_buttons[av] = ab
 
-	# Vida (Life)
 	_prop_apply_life_cb = CheckBox.new()
 	_prop_apply_life_cb.text = "Cambiar Vida (Fuego/Humo/LN2)"
 	_prop_apply_life_cb.button_pressed = false
@@ -778,7 +922,7 @@ func _build_tab_simulation() -> VBoxContainer:
 
 	var spd_lbl := Label.new()
 	spd_lbl.text = "Velocidad de simulación"
-	spd_lbl.add_theme_font_size_override("font_size", 12)
+	spd_lbl.add_theme_font_size_override("font_size", 11)
 	box.add_child(spd_lbl)
 
 	var speed_row := HBoxContainer.new()
@@ -799,7 +943,7 @@ func _build_tab_simulation() -> VBoxContainer:
 
 	var g_lbl := Label.new()
 	g_lbl.text = "Gravedad global"
-	g_lbl.add_theme_font_size_override("font_size", 12)
+	g_lbl.add_theme_font_size_override("font_size", 11)
 	box.add_child(g_lbl)
 
 	var grav_row := HBoxContainer.new()
@@ -821,10 +965,9 @@ func _build_tab_simulation() -> VBoxContainer:
 
 	box.add_child(HSeparator.new())
 
-	# Tamaños de mapa
 	var map_lbl := Label.new()
 	map_lbl.text = "Tamaño de mapa (Pecera 3D)"
-	map_lbl.add_theme_font_size_override("font_size", 12)
+	map_lbl.add_theme_font_size_override("font_size", 11)
 	box.add_child(map_lbl)
 
 	_keep_on_resize_cb = CheckBox.new()
@@ -934,9 +1077,76 @@ func _update_aux_buttons(val: int) -> void:
 		_style_active_btn(_aux_buttons[k], int(k) == val)
 
 
+# ==============================================================================
+# MODO FOTO Y CAPTURA DE MINIATURAS / PNG
+# ==============================================================================
+
+func _set_photo_mode(enabled: bool) -> void:
+	_photo_mode = enabled
+	for n in _hud_main_nodes:
+		if n != null:
+			n.visible = not enabled
+	if _photo_bar != null:
+		_photo_bar.visible = enabled
+	if enabled:
+		_set_creations_open(false)
+		_set_stamps_open(false)
+		_set_missions_open(false)
+
+
+func _capture_thumbnail_b64() -> String:
+	var tex: ViewportTexture = get_viewport().get_texture()
+	if tex == null:
+		return ""
+	var img: Image = tex.get_image()
+	if img == null or img.is_empty():
+		return ""
+	img.resize(160, 90, Image.INTERPOLATE_BILINEAR)
+	var png_bytes: PackedByteArray = img.save_png_to_buffer()
+	if png_bytes.is_empty():
+		return ""
+	return Marshalls.raw_to_base64(png_bytes)
+
+
+func _download_screenshot_png() -> void:
+	if _photo_bar != null:
+		_photo_bar.visible = false
+	await RenderingServer.frame_post_draw
+	var tex: ViewportTexture = get_viewport().get_texture()
+	var img: Image = tex.get_image() if tex != null else null
+	if _photo_bar != null and _photo_mode:
+		_photo_bar.visible = true
+	if img == null or img.is_empty():
+		_show_toast("No se pudo capturar la imagen")
+		return
+	var png_bytes: PackedByteArray = img.save_png_to_buffer()
+	if OS.has_feature("web"):
+		var b64: String = Marshalls.raw_to_base64(png_bytes)
+		var fname: String = SaveManager.sanitize_id(_world.current_project_name if _world != null else "foto") + ".png"
+		JavaScriptBridge.eval("""
+			(function(){
+				const a = document.createElement('a');
+				a.href = 'data:image/png;base64,%s';
+				a.download = '%s';
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+			})();
+		""" % [b64, fname])
+		_show_toast("Foto descargada: %s" % fname)
+	else:
+		DirAccess.make_dir_recursive_absolute("user://screenshots")
+		var path: String = "user://screenshots/powder_%d.png" % Time.get_unix_time_from_system()
+		img.save_png(path)
+		_show_toast("Foto guardada en screenshots")
+
+
+# ==============================================================================
+# MODAL 1: CREACIONES Y MAPAS (CON MINIATURAS)
+# ==============================================================================
+
 func _build_creations_modal(root: Control) -> void:
 	_creations_overlay = ColorRect.new()
-	_creations_overlay.name = "CreationsOverlay"
 	_creations_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_creations_overlay.color = Color(0.03, 0.04, 0.07, 0.75)
 	_creations_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -948,7 +1158,7 @@ func _build_creations_modal(root: Control) -> void:
 	_creations_overlay.add_child(center)
 
 	var modal := PanelContainer.new()
-	modal.custom_minimum_size = Vector2(680, 580)
+	modal.custom_minimum_size = Vector2(720, 600)
 	modal.add_theme_stylebox_override(
 		"panel",
 		_make_panel_style(Color(0.10, 0.12, 0.18, 0.98), Color(0.42, 0.62, 0.92, 0.85))
@@ -979,10 +1189,9 @@ func _build_creations_modal(root: Control) -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	# Guardar creación actual
 	var save_lbl := Label.new()
-	save_lbl.text = "Guardar creación actual (sincronizada en casa)" if not _api_base.is_empty() else "Guardar creación actual"
-	save_lbl.add_theme_font_size_override("font_size", 13)
+	save_lbl.text = "Guardar creación actual con miniatura (sincronizada en casa)" if not _api_origin.is_empty() else "Guardar creación actual con miniatura"
+	save_lbl.add_theme_font_size_override("font_size", 12)
 	vbox.add_child(save_lbl)
 
 	var save_row := HBoxContainer.new()
@@ -991,7 +1200,7 @@ func _build_creations_modal(root: Control) -> void:
 
 	_save_name_input = LineEdit.new()
 	_save_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_save_name_input.placeholder_text = "Nombre de tu creación (ej: Mi reactor magnético)"
+	_save_name_input.placeholder_text = "Nombre de tu creación (ej: Mi reactor nuclear)"
 	_save_name_input.text_submitted.connect(func(_t: String) -> void:
 		_on_save_pressed()
 	)
@@ -1010,12 +1219,6 @@ func _build_creations_modal(root: Control) -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	# Tamaño de mapa rápido
-	var sz_lbl := Label.new()
-	sz_lbl.text = "Cambiar tamaño de mapa (ampliar / reducir pecera)"
-	sz_lbl.add_theme_font_size_override("font_size", 12)
-	vbox.add_child(sz_lbl)
-
 	var sz_row := HBoxContainer.new()
 	sz_row.add_theme_constant_override("separation", 6)
 	vbox.add_child(sz_row)
@@ -1033,16 +1236,15 @@ func _build_creations_modal(root: Control) -> void:
 		)
 		sz_row.add_child(mb)
 
-	# Plantillas
 	var new_lbl := Label.new()
-	new_lbl.text = "Crear nuevo (Plantillas listas para jugar)"
+	new_lbl.text = "Plantillas listas para jugar (10 mundos)"
 	new_lbl.add_theme_font_size_override("font_size", 12)
 	vbox.add_child(new_lbl)
 
 	var tpl_grid := GridContainer.new()
-	tpl_grid.columns = 4
-	tpl_grid.add_theme_constant_override("h_separation", 6)
-	tpl_grid.add_theme_constant_override("v_separation", 6)
+	tpl_grid.columns = 5
+	tpl_grid.add_theme_constant_override("h_separation", 5)
+	tpl_grid.add_theme_constant_override("v_separation", 5)
 	vbox.add_child(tpl_grid)
 
 	for tpl in SaveManager.TEMPLATES:
@@ -1051,7 +1253,7 @@ func _build_creations_modal(root: Control) -> void:
 		tbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tbtn.text = tpl["name"]
 		tbtn.tooltip_text = tpl["description"]
-		tbtn.add_theme_font_size_override("font_size", 11)
+		tbtn.add_theme_font_size_override("font_size", 10)
 		tbtn.focus_mode = Control.FOCUS_NONE
 		tbtn.pressed.connect(func() -> void:
 			if _world != null:
@@ -1062,7 +1264,6 @@ func _build_creations_modal(root: Control) -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	# Lista de guardadas
 	var list_hdr := HBoxContainer.new()
 	vbox.add_child(list_hdr)
 
@@ -1080,7 +1281,7 @@ func _build_creations_modal(root: Control) -> void:
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(0, 190)
+	scroll.custom_minimum_size = Vector2(0, 210)
 	vbox.add_child(scroll)
 
 	_saved_list_vbox = VBoxContainer.new()
@@ -1090,7 +1291,159 @@ func _build_creations_modal(root: Control) -> void:
 
 
 # ==============================================================================
-# GALERÍA COMPARTIDA (Servidor + Local)
+# MODAL 2: ESTAMPAS 3D (COPIAR, GUARDAR Y PEGAR)
+# ==============================================================================
+
+func _build_stamps_modal(root: Control) -> void:
+	_stamps_overlay = ColorRect.new()
+	_stamps_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_stamps_overlay.color = Color(0.03, 0.04, 0.07, 0.75)
+	_stamps_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_stamps_overlay.visible = false
+	root.add_child(_stamps_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_stamps_overlay.add_child(center)
+
+	var modal := PanelContainer.new()
+	modal.custom_minimum_size = Vector2(580, 480)
+	modal.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(Color(0.10, 0.13, 0.18, 0.98), Color(0.35, 0.85, 0.70, 0.85))
+	)
+	center.add_child(modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	modal.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	vbox.add_child(header)
+
+	var mtitle := Label.new()
+	mtitle.text = "Estampas 3D (Copiar y Pegar Construcciones)"
+	mtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mtitle.add_theme_font_size_override("font_size", 16)
+	mtitle.add_theme_color_override("font_color", Color(0.45, 0.96, 0.80, 1.0))
+	header.add_child(mtitle)
+
+	var close_btn := Button.new()
+	close_btn.text = "Cerrar [Esc]"
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.pressed.connect(func() -> void:
+		_set_stamps_open(false)
+	)
+	header.add_child(close_btn)
+
+	vbox.add_child(HSeparator.new())
+
+	var cap_lbl := Label.new()
+	cap_lbl.text = "Capturar tu construcción actual como Estampa 3D (recorta automáticamente, máx. 24³)"
+	cap_lbl.add_theme_font_size_override("font_size", 11)
+	vbox.add_child(cap_lbl)
+
+	var cap_row := HBoxContainer.new()
+	cap_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(cap_row)
+
+	_stamp_name_input = LineEdit.new()
+	_stamp_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stamp_name_input.placeholder_text = "Nombre de la estampa (ej: Mi Mega Bomba)"
+	cap_row.add_child(_stamp_name_input)
+
+	var cap_btn := Button.new()
+	cap_btn.text = "Capturar"
+	cap_btn.focus_mode = Control.FOCUS_NONE
+	cap_btn.add_theme_stylebox_override(
+		"normal",
+		_make_accent_style(Color(0.15, 0.50, 0.35, 0.95), Color(0.35, 0.90, 0.65, 1.0))
+	)
+	cap_btn.pressed.connect(_on_capture_stamp_pressed)
+	cap_row.add_child(cap_btn)
+
+	vbox.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(scroll)
+
+	_stamps_list_vbox = VBoxContainer.new()
+	_stamps_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stamps_list_vbox.add_theme_constant_override("separation", 6)
+	scroll.add_child(_stamps_list_vbox)
+
+
+# ==============================================================================
+# MODAL 3: DESAFÍOS CIENTÍFICOS (RETOS Y MEDALLAS)
+# ==============================================================================
+
+func _build_missions_modal(root: Control) -> void:
+	_missions_overlay = ColorRect.new()
+	_missions_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_missions_overlay.color = Color(0.03, 0.04, 0.07, 0.75)
+	_missions_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_missions_overlay.visible = false
+	root.add_child(_missions_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_missions_overlay.add_child(center)
+
+	var modal := PanelContainer.new()
+	modal.custom_minimum_size = Vector2(560, 490)
+	modal.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(Color(0.10, 0.12, 0.18, 0.98), Color(0.98, 0.80, 0.30, 0.85))
+	)
+	center.add_child(modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	modal.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	vbox.add_child(header)
+
+	var mtitle := Label.new()
+	mtitle.text = "Desafíos Científicos de xtoxicojr"
+	mtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mtitle.add_theme_font_size_override("font_size", 16)
+	mtitle.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42, 1.0))
+	header.add_child(mtitle)
+
+	var reset_m_btn := Button.new()
+	reset_m_btn.text = "Reiniciar retos"
+	reset_m_btn.focus_mode = Control.FOCUS_NONE
+	reset_m_btn.pressed.connect(func() -> void:
+		if _world != null:
+			_world.reset_missions()
+			_refresh_missions_list()
+	)
+	header.add_child(reset_m_btn)
+
+	var close_btn := Button.new()
+	close_btn.text = "Cerrar [Esc]"
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.pressed.connect(func() -> void:
+		_set_missions_open(false)
+	)
+	header.add_child(close_btn)
+
+	vbox.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(scroll)
+
+	_missions_list_vbox = VBoxContainer.new()
+	_missions_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_missions_list_vbox.add_theme_constant_override("separation", 6)
+	scroll.add_child(_missions_list_vbox)
+
+
+# ==============================================================================
+# LÓGICA DE MODALES + SINCRONIZACIÓN CON SERVIDOR
 # ==============================================================================
 
 func _set_creations_open(open: bool) -> void:
@@ -1098,20 +1451,51 @@ func _set_creations_open(open: bool) -> void:
 		return
 	_creations_overlay.visible = open
 	if open:
+		_set_stamps_open(false)
+		_set_missions_open(false)
 		if _world != null and _save_name_input != null:
 			_save_name_input.text = _world.current_project_name
 		_refresh_saved_list()
-		if not _api_base.is_empty():
+		if not _api_origin.is_empty():
 			_fetch_server_list()
 
 
+func _set_stamps_open(open: bool) -> void:
+	if _stamps_overlay == null:
+		return
+	_stamps_overlay.visible = open
+	if open:
+		_set_creations_open(false)
+		_set_missions_open(false)
+		_refresh_stamps_list()
+		if not _api_origin.is_empty():
+			_fetch_server_stamps()
+
+
+func _set_missions_open(open: bool) -> void:
+	if _missions_overlay == null:
+		return
+	_missions_overlay.visible = open
+	if open:
+		_set_creations_open(false)
+		_set_stamps_open(false)
+		_refresh_missions_list()
+
+
 func _fetch_server_list() -> void:
-	if _api_base.is_empty() or _http_list == null:
+	if _api_origin.is_empty() or _http_list == null:
 		return
 	_http_list.cancel_request()
 	if _sync_status_label != null:
 		_sync_status_label.text = "Sincronizando con servidor..."
-	_http_list.request(_api_base)
+	_http_list.request(_api_origin + "/api/creations")
+
+
+func _fetch_server_stamps() -> void:
+	if _api_origin.is_empty() or _http_stamps == null:
+		return
+	_http_stamps.cancel_request()
+	_http_stamps.request(_api_origin + "/api/stamps")
 
 
 func _on_http_list_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -1135,38 +1519,86 @@ func _on_http_list_completed(result: int, response_code: int, _headers: PackedSt
 		_sync_status_label.text = "Modo local (sin servidor)"
 
 
+func _on_http_stamps_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
+		var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if parsed is Array:
+			_server_stamps.clear()
+			for entry in parsed:
+				if entry is Dictionary and entry.has("cells"):
+					var d: Dictionary = entry.duplicate()
+					d["source"] = "server"
+					_server_stamps.append(d)
+			_refresh_stamps_list()
+
+
 func _on_save_pressed() -> void:
 	if _world == null or _save_name_input == null:
 		return
 	var name_str: String = _save_name_input.text.strip_edges()
 	if name_str.is_empty():
 		name_str = "Mi creación"
-	var res: Dictionary = _world.save_creation_as(name_str)
+
+	# Ocultar el modal 1 frame para sacar la miniatura limpia de la escena 3D
+	_creations_overlay.visible = false
+	await RenderingServer.frame_post_draw
+	var thumb_b64: String = _capture_thumbnail_b64()
+	_creations_overlay.visible = true
+
+	var res: Dictionary = _world.save_creation_as(name_str, thumb_b64)
 	_refresh_saved_list()
 
-	if res.get("ok", false) and not _api_base.is_empty() and _http_action != null:
+	if res.get("ok", false) and not _api_origin.is_empty() and _http_action != null:
 		var payload: Dictionary = res["payload"]
 		_http_action.cancel_request()
 		_http_action_kind = "save"
 		var headers := PackedStringArray(["Content-Type: application/json"])
-		_http_action.request(_api_base, headers, HTTPClient.METHOD_POST, JSON.stringify(payload))
+		_http_action.request(_api_origin + "/api/creations", headers, HTTPClient.METHOD_POST, JSON.stringify(payload))
+
+
+func _on_capture_stamp_pressed() -> void:
+	if _world == null or _stamp_name_input == null:
+		return
+	var name_str: String = _stamp_name_input.text.strip_edges()
+	var cap: Dictionary = StampManager.capture_from_world(name_str, _world)
+	if not cap.get("ok", false):
+		_show_toast(str(cap.get("error", "No se pudo capturar")))
+		return
+	StampManager.save_stamp(cap)
+	_stamp_name_input.text = ""
+	_show_toast("Estampa guardada: %s (%d×%d×%d)" % [cap["name"], cap["sx"], cap["sy"], cap["sz"]])
+	_refresh_stamps_list()
+
+	if not _api_origin.is_empty() and _http_action != null:
+		_http_action.cancel_request()
+		_http_action_kind = "save_stamp"
+		var headers := PackedStringArray(["Content-Type: application/json"])
+		_http_action.request(_api_origin + "/api/stamps", headers, HTTPClient.METHOD_POST, JSON.stringify(cap))
 
 
 func _load_from_server(file_id: String) -> void:
-	if _api_base.is_empty() or _http_action == null:
+	if _api_origin.is_empty() or _http_action == null:
 		return
 	_http_action.cancel_request()
 	_http_action_kind = "load"
 	_show_toast("Cargando desde servidor...")
-	_http_action.request("%s/%s" % [_api_base, file_id])
+	_http_action.request("%s/api/creations/%s" % [_api_origin, file_id])
 
 
 func _delete_from_server(file_id: String) -> void:
-	if _api_base.is_empty() or _http_action == null:
+	if _api_origin.is_empty() or _http_action == null:
 		return
 	_http_action.cancel_request()
 	_http_action_kind = "delete"
-	_http_action.request("%s/%s" % [_api_base, file_id], PackedStringArray(), HTTPClient.METHOD_DELETE)
+	_http_action.request("%s/api/creations/%s" % [_api_origin, file_id], PackedStringArray(), HTTPClient.METHOD_DELETE)
+
+
+func _delete_stamp_from_server(stamp_id: String) -> void:
+	if _api_origin.is_empty() or _http_action == null:
+		return
+	_http_action.cancel_request()
+	_http_action_kind = "delete_stamp"
+	_http_action.request("%s/api/stamps/%s" % [_api_origin, stamp_id], PackedStringArray(), HTTPClient.METHOD_DELETE)
 
 
 func _on_http_action_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -1183,6 +1615,10 @@ func _on_http_action_completed(result: int, response_code: int, _headers: Packed
 	elif kind == "delete":
 		_show_toast("Borrado del servidor")
 		_fetch_server_list()
+	elif kind == "save_stamp":
+		_fetch_server_stamps()
+	elif kind == "delete_stamp":
+		_fetch_server_stamps()
 	elif kind == "load":
 		var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 		if parsed is Dictionary and _world != null:
@@ -1229,8 +1665,19 @@ func _refresh_saved_list() -> void:
 		_saved_list_vbox.add_child(row_panel)
 
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
+		row.add_theme_constant_override("separation", 10)
 		row_panel.add_child(row)
+
+		# Miniatura de la creación (si existe)
+		var thumb_b64: String = str(item.get("thumbnail", ""))
+		var tex: ImageTexture = SaveManager.decode_thumbnail_texture(thumb_b64)
+		if tex != null:
+			var tr := TextureRect.new()
+			tr.texture = tex
+			tr.custom_minimum_size = Vector2(96, 54)
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			row.add_child(tr)
 
 		var info_vbox := VBoxContainer.new()
 		info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1278,6 +1725,127 @@ func _refresh_saved_list() -> void:
 		row.add_child(del_btn)
 
 
+func _refresh_stamps_list() -> void:
+	if _stamps_list_vbox == null:
+		return
+	for child in _stamps_list_vbox.get_children():
+		child.queue_free()
+
+	var all_stamps: Array[Dictionary] = []
+	for b in StampManager.builtin_stamps():
+		all_stamps.append(b)
+
+	var custom_by_id: Dictionary = {}
+	for l in StampManager.list_local_stamps():
+		custom_by_id[l["id"]] = l
+	for s in _server_stamps:
+		custom_by_id[s["id"]] = s
+	for k in custom_by_id.keys():
+		all_stamps.append(custom_by_id[k])
+
+	for st in all_stamps:
+		var sid: String = str(st["id"])
+		var src: String = str(st.get("source", "local"))
+		var row_panel := PanelContainer.new()
+		row_panel.add_theme_stylebox_override(
+			"panel",
+			_make_panel_style(Color(0.14, 0.18, 0.24, 0.95), Color(0.28, 0.45, 0.48, 0.55))
+		)
+		_stamps_list_vbox.add_child(row_panel)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		row_panel.add_child(row)
+
+		var info_vbox := VBoxContainer.new()
+		info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info_vbox)
+
+		var tag: String = " [Fábrica]" if src == "builtin" else (" [Servidor]" if src == "server" else " [Local]")
+		var nl := Label.new()
+		nl.text = str(st["name"]) + tag
+		nl.add_theme_font_size_override("font_size", 13)
+		info_vbox.add_child(nl)
+
+		var ml := Label.new()
+		ml.text = "Tamaño: %d×%d×%d  •  %d bloques" % [
+			int(st.get("sx", 1)), int(st.get("sy", 1)), int(st.get("sz", 1)),
+			(st.get("cells", []) as Array).size()
+		]
+		ml.add_theme_font_size_override("font_size", 11)
+		ml.add_theme_color_override("font_color", Color(0.68, 0.80, 0.88, 0.9))
+		info_vbox.add_child(ml)
+
+		var use_btn := Button.new()
+		use_btn.text = "Pegar"
+		use_btn.focus_mode = Control.FOCUS_NONE
+		use_btn.pressed.connect(func() -> void:
+			if _world != null:
+				_world.select_stamp(st)
+				_set_stamps_open(false)
+		)
+		row.add_child(use_btn)
+
+		if src != "builtin":
+			var del_btn := Button.new()
+			del_btn.text = "Borrar"
+			del_btn.focus_mode = Control.FOCUS_NONE
+			del_btn.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55, 1.0))
+			del_btn.pressed.connect(func() -> void:
+				StampManager.delete_stamp(sid)
+				if src == "server":
+					_delete_stamp_from_server(sid)
+				else:
+					_refresh_stamps_list()
+			)
+			row.add_child(del_btn)
+
+
+func _refresh_missions_list() -> void:
+	if _missions_list_vbox == null or _world == null:
+		return
+	for child in _missions_list_vbox.get_children():
+		child.queue_free()
+
+	for def in Missions.DEFINITIONS:
+		var mid: String = str(def["id"])
+		var target: int = int(def["target"])
+		var cur: int = int(_world.mission_progress.get(mid, 0))
+		var done: bool = cur >= target
+
+		var card := PanelContainer.new()
+		var bg: Color = Color(0.14, 0.25, 0.18, 0.95) if done else Color(0.14, 0.16, 0.22, 0.95)
+		var bd: Color = Color(0.35, 0.90, 0.55, 0.85) if done else Color(0.30, 0.36, 0.48, 0.55)
+		card.add_theme_stylebox_override("panel", _make_panel_style(bg, bd))
+		_missions_list_vbox.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(vb)
+
+		var tl := Label.new()
+		tl.text = ("[OK] " if done else "[  ] ") + str(def["title"])
+		tl.add_theme_font_size_override("font_size", 13)
+		tl.add_theme_color_override("font_color", Color(0.65, 1.0, 0.72, 1.0) if done else Color(0.95, 0.92, 0.80, 1.0))
+		vb.add_child(tl)
+
+		var dl := Label.new()
+		dl.text = str(def["desc"])
+		dl.add_theme_font_size_override("font_size", 11)
+		dl.add_theme_color_override("font_color", Color(0.75, 0.82, 0.92, 0.95))
+		vb.add_child(dl)
+
+		var pl := Label.new()
+		pl.text = "COMPLETADO" if done else ("%d / %d" % [cur, target])
+		pl.add_theme_font_size_override("font_size", 12)
+		pl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.32, 1.0) if done else Color(0.68, 0.78, 0.92, 1.0))
+		row.add_child(pl)
+
+
 # ==============================================================================
 # CALLBACKS DE ESTADO
 # ==============================================================================
@@ -1287,13 +1855,25 @@ func _show_toast(msg: String) -> void:
 		return
 	_toast_label.text = msg
 	_toast_panel.visible = true
-	_toast_timer = 2.6
+	_toast_timer = 3.2
+
+
+func _on_mission_completed(title: String, _desc: String) -> void:
+	_show_toast("RETO COMPLETADO: %s!" % title)
+
+
+func _on_missions_updated(progress: Dictionary) -> void:
+	if _missions_btn != null:
+		var done: int = Missions.count_completed(progress)
+		_missions_btn.text = "Retos (%d/%d)" % [done, Missions.DEFINITIONS.size()]
+	if _missions_overlay != null and _missions_overlay.visible:
+		_refresh_missions_list()
 
 
 func _on_hover_info_changed(info: Dictionary) -> void:
 	if _inspector_panel == null or _inspector_label == null:
 		return
-	if not info.get("valid", false):
+	if _photo_mode or not info.get("valid", false):
 		_inspector_panel.visible = false
 		return
 	var ename: String = str(info.get("name", "Aire"))
@@ -1303,9 +1883,15 @@ func _on_hover_info_changed(info: Dictionary) -> void:
 	var extra: String = ""
 	var eid: int = int(info.get("element_id", 0))
 	if eid == Elements.GPUMP:
-		extra = "  •  Modo: %s" % (["Atraer", "Elevador ↑", "Repeler"][clampi(aux, 0, 2)])
+		extra = "  •  Modo: %s" % (["Atraer", "Elevador ↑", "Repeler", "Eléctrico"][clampi(aux, 0, 3)])
 	elif eid == Elements.MAGNET:
 		extra = "  •  Polo: %s" % ("Repeler" if aux == 1 else "Atraer")
+	elif eid == Elements.SWITCH:
+		extra = "  •  %s" % ("ON" if aux >= 1 else "OFF")
+	elif eid == Elements.LASER:
+		extra = "  •  Dir: %s" % (["+X", "-X", "+Y", "-Y", "+Z", "-Z"][aux % 6])
+	elif eid == Elements.MIRROR:
+		extra = "  •  Reflejo: %d" % (aux % 3)
 	elif eid == Elements.CLONE and aux != 0:
 		extra = "  •  Copia: %s" % Elements.get_element_name(aux)
 	var lock_prefix: String = "[CURSOR FIJO Y]  " if bool(info.get("locked", false)) else ""

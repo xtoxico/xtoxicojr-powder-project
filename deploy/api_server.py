@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mini API HTTP para guardar y compartir creaciones de xtoxicojr powder project."""
+"""Mini API HTTP para creaciones (con miniaturas) y estampas 3D de xtoxicojr powder project."""
 
 import json
 import os
@@ -9,7 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 DATA_DIR = Path(os.environ.get("CREATIONS_DIR", "/data/creations"))
+STAMPS_DIR = DATA_DIR.parent / "stamps"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+STAMPS_DIR.mkdir(parents=True, exist_ok=True)
 
 ID_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -18,7 +20,7 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 def sanitize_id(raw: str) -> str:
     cleaned = re.sub(r"[^a-z0-9_-]+", "_", raw.strip().lower()).strip("_")
     cleaned = re.sub(r"_+", "_", cleaned)[:64]
-    return cleaned or f"creacion_{int(time.time())}"
+    return cleaned or f"item_{int(time.time())}"
 
 
 class CreationsHandler(BaseHTTPRequestHandler):
@@ -34,13 +36,14 @@ class CreationsHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _parse_id_from_path(self) -> str | None:
+    def _parse_resource(self) -> tuple[str | None, str | None]:
         parts = [p for p in self.path.split("?")[0].split("/") if p]
-        if len(parts) == 3 and parts[0] == "api" and parts[1] == "creations":
-            cid = parts[2]
-            if ID_RE.match(cid):
-                return cid
-        return None
+        if len(parts) >= 2 and parts[0] == "api" and parts[1] in ("creations", "stamps"):
+            if len(parts) == 2:
+                return parts[1], None
+            if len(parts) == 3 and ID_RE.match(parts[2]):
+                return parts[1], parts[2]
+        return None, None
 
     def do_GET(self) -> None:
         clean_path = self.path.split("?")[0].rstrip("/")
@@ -48,45 +51,60 @@ class CreationsHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
-        if clean_path == "/api/creations":
-            items = []
-            for p in DATA_DIR.glob("*.json"):
-                try:
-                    data = json.loads(p.read_text(encoding="utf-8"))
-                    items.append({
-                        "id": data.get("id", p.stem),
-                        "name": data.get("name", p.stem),
-                        "updated_at": data.get("updated_at", ""),
-                        "timestamp": int(data.get("timestamp", int(p.stat().st_mtime))),
-                        "voxel_count": int(data.get("voxel_count", 0)),
-                        "size_x": int(data.get("size_x", 32)),
-                        "size_y": int(data.get("size_y", 32)),
-                        "size_z": int(data.get("size_z", 32)),
-                    })
-                except Exception:
-                    continue
-            items.sort(key=lambda x: x["timestamp"], reverse=True)
-            self._send_json(200, items)
-            return
-
-        cid = self._parse_id_from_path()
-        if cid:
+        res, cid = self._parse_resource()
+        if res == "creations":
+            if cid is None:
+                items = []
+                for p in DATA_DIR.glob("*.json"):
+                    try:
+                        data = json.loads(p.read_text(encoding="utf-8"))
+                        items.append({
+                            "id": data.get("id", p.stem),
+                            "name": data.get("name", p.stem),
+                            "updated_at": data.get("updated_at", ""),
+                            "timestamp": int(data.get("timestamp", int(p.stat().st_mtime))),
+                            "voxel_count": int(data.get("voxel_count", 0)),
+                            "size_x": int(data.get("size_x", 32)),
+                            "size_y": int(data.get("size_y", 32)),
+                            "size_z": int(data.get("size_z", 32)),
+                            "thumbnail": str(data.get("thumbnail", "")),
+                        })
+                    except Exception:
+                        continue
+                items.sort(key=lambda x: x["timestamp"], reverse=True)
+                self._send_json(200, items)
+                return
             target = DATA_DIR / f"{cid}.json"
             if not target.is_file():
                 self._send_json(404, {"error": "Not found"})
                 return
-            try:
-                data = json.loads(target.read_text(encoding="utf-8"))
-                self._send_json(200, data)
-            except Exception:
-                self._send_json(500, {"error": "Corrupted file"})
+            self._send_json(200, json.loads(target.read_text(encoding="utf-8")))
+            return
+
+        if res == "stamps":
+            if cid is None:
+                items = []
+                for p in STAMPS_DIR.glob("*.json"):
+                    try:
+                        data = json.loads(p.read_text(encoding="utf-8"))
+                        items.append(data)
+                    except Exception:
+                        continue
+                items.sort(key=lambda x: int(x.get("timestamp", 0)), reverse=True)
+                self._send_json(200, items)
+                return
+            target = STAMPS_DIR / f"{cid}.json"
+            if not target.is_file():
+                self._send_json(404, {"error": "Not found"})
+                return
+            self._send_json(200, json.loads(target.read_text(encoding="utf-8")))
             return
 
         self._send_json(404, {"error": "Not found"})
 
     def do_POST(self) -> None:
-        clean_path = self.path.split("?")[0].rstrip("/")
-        if clean_path != "/api/creations":
+        res, cid = self._parse_resource()
+        if res not in ("creations", "stamps") or cid is not None:
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -96,39 +114,42 @@ class CreationsHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            raw = self.rfile.read(length)
-            data = json.loads(raw.decode("utf-8"))
-            if not isinstance(data, dict) or "rle" not in data:
-                self._send_json(400, {"error": "Missing rle field"})
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(data, dict):
+                self._send_json(400, {"error": "Invalid JSON object"})
                 return
         except Exception:
             self._send_json(400, {"error": "Invalid JSON"})
             return
 
-        name = str(data.get("name", "Mi creación")).strip() or "Mi creación"
-        cid = sanitize_id(str(data.get("id") or name))
-        data["id"] = cid
+        if res == "creations" and "rle" not in data:
+            self._send_json(400, {"error": "Missing rle field"})
+            return
+        if res == "stamps" and "cells" not in data:
+            self._send_json(400, {"error": "Missing cells field"})
+            return
+
+        name = str(data.get("name", "Sin nombre")).strip() or "Sin nombre"
+        item_id = sanitize_id(str(data.get("id") or name))
+        data["id"] = item_id
         data["name"] = name
         data["timestamp"] = int(data.get("timestamp") or time.time())
 
-        target = DATA_DIR / f"{cid}.json"
-        tmp = DATA_DIR / f".{cid}.tmp"
+        base_dir = DATA_DIR if res == "creations" else STAMPS_DIR
+        target = base_dir / f"{item_id}.json"
+        tmp = base_dir / f".{item_id}.tmp"
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, target)
 
-        self._send_json(200, {
-            "ok": True,
-            "id": cid,
-            "name": name,
-            "voxel_count": int(data.get("voxel_count", 0)),
-        })
+        self._send_json(200, {"ok": True, "id": item_id, "name": name})
 
     def do_DELETE(self) -> None:
-        cid = self._parse_id_from_path()
-        if not cid:
+        res, cid = self._parse_resource()
+        if res not in ("creations", "stamps") or not cid:
             self._send_json(404, {"error": "Not found"})
             return
-        target = DATA_DIR / f"{cid}.json"
+        base_dir = DATA_DIR if res == "creations" else STAMPS_DIR
+        target = base_dir / f"{cid}.json"
         if target.is_file():
             target.unlink()
             self._send_json(200, {"ok": True, "id": cid})
@@ -139,5 +160,5 @@ class CreationsHandler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer(("0.0.0.0", port), CreationsHandler)
-    print(f"[powder-api] Listening on :{port}, storing creations in {DATA_DIR}", flush=True)
+    print(f"[powder-api] Listening on :{port}, creations={DATA_DIR}, stamps={STAMPS_DIR}", flush=True)
     server.serve_forever()

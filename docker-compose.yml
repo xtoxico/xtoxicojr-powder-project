@@ -9,7 +9,7 @@ services:
       - CREATIONS_DIR=/data/creations
     volumes:
       - ./deploy/api_server.py:/app/api_server.py:ro
-      - ./data/creations:/data/creations
+      - ./data:/data
     networks:
       - powder_internal
 
