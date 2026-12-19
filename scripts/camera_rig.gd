@@ -35,7 +35,15 @@ func reset_camera() -> void:
 	_apply_transform()
 
 
+func _is_typing_in_ui() -> bool:
+	var focused: Control = get_viewport().gui_get_focus_owner()
+	return focused is LineEdit or focused is TextEdit
+
+
 func _process(delta: float) -> void:
+	if _is_typing_in_ui():
+		return
+
 	var yaw_input: float = 0.0
 	var pitch_input: float = 0.0
 
@@ -71,7 +79,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_pitch = clampf(_pitch - mm.relative.y * mouse_sensitivity, -1.42, -0.08)
 		_apply_transform()
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_R:
+		if not _is_typing_in_ui() and event.keycode == KEY_R:
 			reset_camera()
 
 

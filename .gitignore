@@ -9,7 +9,6 @@ mono_crash.*.json
 
 # Exportaciones y builds locales
 builds/
-export_presets.cfg
 
 # Sistema operativo
 .DS_Store

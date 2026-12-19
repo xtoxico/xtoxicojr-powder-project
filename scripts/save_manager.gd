@@ -1,0 +1,203 @@
+class_name SaveManager
+extends Object
+
+## Gestión de creaciones guardadas (Nuevo, Guardar, Cargar, Borrar) con compresión RLE.
+## Usa user://creations/, que funciona en PC (Linux/Windows/Mac) y en Web (IndexedDB).
+
+const SAVE_DIR: String = "user://creations"
+
+const TEMPLATES: Array[Dictionary] = [
+	{
+		"id": "demo",
+		"name": "Bandeja de prueba",
+		"description": "Bandeja de piedra con arena cayendo.",
+	},
+	{
+		"id": "empty",
+		"name": "Caja vacía",
+		"description": "Empieza desde cero con la pecera limpia.",
+	},
+	{
+		"id": "volcano",
+		"name": "Volcán 3D",
+		"description": "Montaña de piedra con cráter de lava y lago de agua.",
+	},
+	{
+		"id": "tnt_castle",
+		"name": "Castillo explosivo",
+		"description": "Torre de madera y piedra cargada de TNT lista para volar.",
+	},
+	{
+		"id": "ice_garden",
+		"name": "Jardín helado",
+		"description": "Plantas, bloques de hielo y agua listos para experimentar.",
+	},
+]
+
+
+static func _ensure_dir() -> void:
+	if not DirAccess.dir_exists_absolute(SAVE_DIR):
+		DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+
+
+static func sanitize_id(display_name: String) -> String:
+	var cleaned: String = display_name.strip_edges().to_lower()
+	var out: String = ""
+	for i in range(cleaned.length()):
+		var ch: String = cleaned.substr(i, 1)
+		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "-" or ch == "_":
+			out += ch
+		elif ch == " ":
+			out += "_"
+	while out.contains("__"):
+		out = out.replace("__", "_")
+	out = out.trim_prefix("_").trim_suffix("_")
+	if out.is_empty():
+		out = "creacion_%d" % Time.get_unix_time_from_system()
+	return out
+
+
+static func encode_rle(grid: PackedByteArray) -> Array:
+	var rle: Array = []
+	var n: int = grid.size()
+	if n == 0:
+		return rle
+	var current: int = grid[0]
+	var run: int = 1
+	for i in range(1, n):
+		var val: int = grid[i]
+		if val == current:
+			run += 1
+		else:
+			rle.append([current, run])
+			current = val
+			run = 1
+	rle.append([current, run])
+	return rle
+
+
+static func decode_rle(rle: Array, expected_size: int) -> PackedByteArray:
+	var grid := PackedByteArray()
+	grid.resize(expected_size)
+	grid.fill(Elements.EMPTY)
+	var pos: int = 0
+	for pair in rle:
+		if not (pair is Array) or pair.size() < 2:
+			continue
+		var mat: int = int(pair[0])
+		var count: int = int(pair[1])
+		for _k in range(count):
+			if pos >= expected_size:
+				return grid
+			grid[pos] = mat
+			pos += 1
+	return grid
+
+
+static func save_creation(display_name: String, world: VoxelWorld) -> Dictionary:
+	_ensure_dir()
+	var clean_name: String = display_name.strip_edges()
+	if clean_name.is_empty():
+		clean_name = "Mi creación"
+	var file_id: String = sanitize_id(clean_name)
+	var path: String = "%s/%s.json" % [SAVE_DIR, file_id]
+
+	var voxel_count: int = 0
+	for i in range(world.grid.size()):
+		if world.grid[i] != Elements.EMPTY:
+			voxel_count += 1
+
+	var now_str: String = Time.get_datetime_string_from_system(false, true)
+	var payload: Dictionary = {
+		"version": 1,
+		"id": file_id,
+		"name": clean_name,
+		"updated_at": now_str,
+		"timestamp": Time.get_unix_time_from_system(),
+		"size_x": world.size_x,
+		"size_y": world.size_y,
+		"size_z": world.size_z,
+		"voxel_count": voxel_count,
+		"rle": encode_rle(world.grid),
+	}
+
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return {"ok": false, "error": "No se pudo escribir el archivo."}
+	file.store_string(JSON.stringify(payload))
+	file.close()
+	return {"ok": true, "id": file_id, "name": clean_name, "voxel_count": voxel_count}
+
+
+static func load_creation(file_id: String) -> Dictionary:
+	var path: String = "%s/%s.json" % [SAVE_DIR, file_id]
+	if not FileAccess.file_exists(path):
+		return {"ok": false, "error": "No se encontró la creación."}
+
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {"ok": false, "error": "No se pudo abrir la creación."}
+	var text: String = file.get_as_text()
+	file.close()
+
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary):
+		return {"ok": false, "error": "Archivo de guardado dañado."}
+
+	var data: Dictionary = parsed
+	var sx: int = int(data.get("size_x", 32))
+	var sy: int = int(data.get("size_y", 32))
+	var sz: int = int(data.get("size_z", 32))
+	var rle: Array = data.get("rle", [])
+	var grid: PackedByteArray = decode_rle(rle, sx * sy * sz)
+
+	return {
+		"ok": true,
+		"id": str(data.get("id", file_id)),
+		"name": str(data.get("name", file_id)),
+		"size_x": sx,
+		"size_y": sy,
+		"size_z": sz,
+		"grid": grid,
+	}
+
+
+static func delete_creation(file_id: String) -> bool:
+	var path: String = "%s/%s.json" % [SAVE_DIR, file_id]
+	if not FileAccess.file_exists(path):
+		return false
+	return DirAccess.remove_absolute(path) == OK
+
+
+static func list_creations() -> Array[Dictionary]:
+	_ensure_dir()
+	var results: Array[Dictionary] = []
+	var dir := DirAccess.open(SAVE_DIR)
+	if dir == null:
+		return results
+
+	dir.list_dir_begin()
+	var fname: String = dir.get_next()
+	while not fname.is_empty():
+		if not dir.current_is_dir() and fname.ends_with(".json"):
+			var path: String = "%s/%s" % [SAVE_DIR, fname]
+			var file := FileAccess.open(path, FileAccess.READ)
+			if file != null:
+				var parsed: Variant = JSON.parse_string(file.get_as_text())
+				file.close()
+				if parsed is Dictionary:
+					var d: Dictionary = parsed
+					results.append({
+						"id": str(d.get("id", fname.get_basename())),
+						"name": str(d.get("name", fname.get_basename())),
+						"updated_at": str(d.get("updated_at", "")),
+						"timestamp": int(d.get("timestamp", 0)),
+						"voxel_count": int(d.get("voxel_count", 0)),
+					})
+		fname = dir.get_next()
+	dir.list_dir_end()
+
+	results.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["timestamp"]) > int(b["timestamp"])
+	)
+	return results
