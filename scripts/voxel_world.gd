@@ -21,6 +21,7 @@ signal slice_y_changed(slice: int)
 signal night_mode_changed(is_night: bool)
 signal thermal_view_changed(enabled: bool)
 signal sound_enabled_changed(enabled: bool)
+signal cursor_lock_changed(locked: bool)
 signal world_resized(sx: int, sy: int, sz: int)
 signal hover_info_changed(info: Dictionary)
 signal project_changed(project_name: String, status_message: String)
@@ -89,6 +90,7 @@ var drop_height: int = 24
 var slice_y: int = 32
 var night_mode: bool = false
 var thermal_view: bool = false
+var cursor_locked: bool = false
 
 # Configuración de la Herramienta de Propiedades (PROP)
 var prop_temp: float = 500.0
@@ -852,8 +854,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_element(Elements.GLASS)
 			KEY_T:
 				set_element(Elements.METAL)
-			KEY_Y:
+			KEY_Z:
 				set_element(Elements.SPARK)
+			KEY_Y:
+				toggle_cursor_lock()
 			KEY_O:
 				set_element(Elements.OIL)
 			KEY_B:
@@ -921,6 +925,25 @@ func cycle_brush_shape() -> void:
 func set_brush_overwrite(enabled: bool) -> void:
 	brush_overwrite = enabled
 	brush_overwrite_changed.emit(brush_overwrite)
+
+
+func toggle_cursor_lock() -> void:
+	set_cursor_lock(not cursor_locked)
+
+
+func set_cursor_lock(locked: bool) -> void:
+	cursor_locked = locked
+	if cursor_locked and not _hover_valid:
+		_hover_cell = Vector3i(size_x / 2, mini(drop_height, size_y - 1), size_z / 2)
+		_hover_valid = true
+	cursor_lock_changed.emit(cursor_locked)
+	if cursor_locked:
+		project_changed.emit(
+			current_project_name,
+			"Cursor bloqueado en (%d, %d, %d) [Y]" % [_hover_cell.x, _hover_cell.y, _hover_cell.z]
+		)
+	else:
+		project_changed.emit(current_project_name, "Cursor desbloqueado [Y]")
 
 
 func toggle_pause() -> void:
@@ -1169,31 +1192,37 @@ func _update_hover_and_paint(delta: float) -> void:
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_stroke_active = false
 
-	if get_viewport().gui_get_hovered_control() != null:
+	var over_ui: bool = get_viewport().gui_get_hovered_control() != null
+	if over_ui and not cursor_locked:
 		_cursor_mesh.visible = false
 		_hover_valid = false
 		_emit_hover_info({"valid": false})
 		return
 
-	var cam: Camera3D = get_viewport().get_camera_3d()
-	if cam == null:
-		return
-
-	var mouse_pos: Vector2 = get_viewport().get_mouse_position()
-	var ray_origin: Vector3 = cam.project_ray_origin(mouse_pos)
-	var ray_dir: Vector3 = cam.project_ray_normal(mouse_pos)
-
-	var hit: Dictionary = _raycast_target(ray_origin, ray_dir)
-	_hover_valid = hit["valid"]
+	var inspect_cell: Vector3i = _hover_cell
+	if cursor_locked:
+		_hover_valid = _in_bounds(_hover_cell.x, _hover_cell.y, _hover_cell.z)
+		inspect_cell = _hover_cell
+	else:
+		var cam: Camera3D = get_viewport().get_camera_3d()
+		if cam == null:
+			return
+		var mouse_pos: Vector2 = get_viewport().get_mouse_position()
+		var ray_origin: Vector3 = cam.project_ray_origin(mouse_pos)
+		var ray_dir: Vector3 = cam.project_ray_normal(mouse_pos)
+		var hit: Dictionary = _raycast_target(ray_origin, ray_dir)
+		_hover_valid = hit["valid"]
+		if _hover_valid:
+			_hover_cell = hit["cell"]
+			inspect_cell = hit.get("inspect_cell", _hover_cell)
 
 	if _hover_valid:
-		_hover_cell = hit["cell"]
-		var inspect_cell: Vector3i = hit.get("inspect_cell", _hover_cell)
 		if _in_bounds(inspect_cell.x, inspect_cell.y, inspect_cell.z):
 			var ii: int = _idx(inspect_cell.x, inspect_cell.y, inspect_cell.z)
 			var mat: int = grid[ii]
 			_emit_hover_info({
 				"valid": true,
+				"locked": cursor_locked,
 				"element_id": mat,
 				"name": Elements.get_element_name(mat) if mat != Elements.EMPTY else "Aire",
 				"temp": temp[ii],
@@ -1205,7 +1234,9 @@ func _update_hover_and_paint(delta: float) -> void:
 		var diameter: float = float(brush_radius * 2 + 1)
 		_cursor_mesh.scale = Vector3(diameter, diameter, diameter)
 		_cursor_mesh.position = Vector3(_hover_cell) + Vector3(0.5, 0.5, 0.5)
-		if tool_mode == TOOL_HEAT:
+		if cursor_locked:
+			_cursor_material.albedo_color = Color(1.0, 0.88, 0.18, 0.48)
+		elif tool_mode == TOOL_HEAT:
 			_cursor_material.albedo_color = Color(1.0, 0.35, 0.08, 0.42)
 		elif tool_mode == TOOL_COOL:
 			_cursor_material.albedo_color = Color(0.20, 0.78, 1.0, 0.42)
@@ -1218,7 +1249,7 @@ func _update_hover_and_paint(delta: float) -> void:
 			_cursor_material.albedo_color = Color(base_col.r, base_col.g, base_col.b, 0.38)
 		_cursor_mesh.visible = true
 
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _paint_cooldown <= 0.0:
+		if not over_ui and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _paint_cooldown <= 0.0:
 			if not _stroke_active:
 				push_undo()
 				_stroke_active = true
@@ -1235,7 +1266,8 @@ func _update_hover_and_paint(delta: float) -> void:
 func _emit_hover_info(info: Dictionary) -> void:
 	var sig: String = ""
 	if info.get("valid", false):
-		sig = "%d_%d_%d_%d_%d" % [
+		sig = "%s_%d_%d_%d_%d_%d" % [
+			str(info.get("locked", false)),
 			int(info["element_id"]),
 			int(round(float(info["temp"]))),
 			int(info["aux"]),

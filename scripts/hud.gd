@@ -44,6 +44,7 @@ var _inspector_label: Label
 var _brush_label: Label
 var _brush_slider: HSlider
 var _overwrite_check: CheckButton
+var _cursor_lock_button: Button
 var _mode_button: Button
 var _height_label: Label
 var _height_slider: HSlider
@@ -104,6 +105,7 @@ func _ready() -> void:
 		_world.night_mode_changed.connect(_on_night_mode_changed)
 		_world.thermal_view_changed.connect(_on_thermal_view_changed)
 		_world.sound_enabled_changed.connect(_on_sound_enabled_changed)
+		_world.cursor_lock_changed.connect(_on_cursor_lock_changed)
 		_world.world_resized.connect(_on_world_resized)
 		_world.hover_info_changed.connect(_on_hover_info_changed)
 		_world.project_changed.connect(_on_project_changed)
@@ -123,6 +125,7 @@ func _ready() -> void:
 		_on_night_mode_changed(_world.night_mode)
 		_on_thermal_view_changed(_world.thermal_view)
 		_on_sound_enabled_changed(_world.is_sound_enabled())
+		_on_cursor_lock_changed(_world.cursor_locked)
 		_on_project_changed(_world.current_project_name, "")
 		_update_aux_buttons(_world.prop_aux)
 
@@ -336,7 +339,7 @@ func _build_ui() -> void:
 	right_panel.offset_left = -302
 	right_panel.offset_top = 12
 	right_panel.offset_right = -12
-	right_panel.offset_bottom = 530
+	right_panel.offset_bottom = 568
 	right_panel.add_theme_stylebox_override("panel", _make_panel_style())
 	right_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(right_panel)
@@ -433,7 +436,7 @@ func _build_ui() -> void:
 
 	var help_label := Label.new()
 	help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help_label.text = "Clic Izq: Pintar/Aplicar  •  Clic Der/WASD: Girar  •  Rueda: Zoom  •  [ ]: Pincel  •  F: Forma  •  H: Vista Térmica  •  L: Noche  •  F2: Reiniciar"
+	help_label.text = "Clic Izq: Pintar  •  Clic Der/WASD: Girar  •  Rueda: Zoom  •  Y: Bloquear cursor  •  F: Forma  •  H: Térmica  •  L: Noche  •  F2: Reiniciar"
 	help_label.add_theme_font_size_override("font_size", 11)
 	help_label.add_theme_color_override("font_color", Color(0.82, 0.87, 0.95, 0.92))
 	help_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -533,6 +536,16 @@ func _build_tab_brushes() -> VBoxContainer:
 			_world.set_brush_overwrite(on)
 	)
 	box.add_child(_overwrite_check)
+
+	_cursor_lock_button = Button.new()
+	_cursor_lock_button.text = "Bloquear cursor [Y]: OFF"
+	_cursor_lock_button.add_theme_font_size_override("font_size", 11)
+	_cursor_lock_button.focus_mode = Control.FOCUS_NONE
+	_cursor_lock_button.pressed.connect(func() -> void:
+		if _world != null:
+			_world.toggle_cursor_lock()
+	)
+	box.add_child(_cursor_lock_button)
 
 	box.add_child(HSeparator.new())
 
@@ -1295,7 +1308,8 @@ func _on_hover_info_changed(info: Dictionary) -> void:
 		extra = "  •  Polo: %s" % ("Repeler" if aux == 1 else "Atraer")
 	elif eid == Elements.CLONE and aux != 0:
 		extra = "  •  Copia: %s" % Elements.get_element_name(aux)
-	_inspector_label.text = "%s  •  %.0f °C%s  •  (%d, %d, %d)" % [ename, t, extra, pos.x, pos.y, pos.z]
+	var lock_prefix: String = "[CURSOR FIJO Y]  " if bool(info.get("locked", false)) else ""
+	_inspector_label.text = "%s%s  •  %.0f °C%s  •  (%d, %d, %d)" % [lock_prefix, ename, t, extra, pos.x, pos.y, pos.z]
 	_inspector_label.add_theme_color_override("font_color", Elements.get_thermal_color(t).lerp(Color.WHITE, 0.35))
 	_inspector_panel.visible = true
 
@@ -1404,3 +1418,9 @@ func _on_thermal_view_changed(enabled: bool) -> void:
 func _on_sound_enabled_changed(enabled: bool) -> void:
 	if _sound_button != null:
 		_sound_button.text = "Sonido: ON" if enabled else "Sonido: OFF"
+
+
+func _on_cursor_lock_changed(locked: bool) -> void:
+	if _cursor_lock_button != null:
+		_cursor_lock_button.text = "Bloquear cursor [Y]: ON" if locked else "Bloquear cursor [Y]: OFF"
+		_style_active_btn(_cursor_lock_button, locked, Color(1.0, 0.88, 0.18, 1.0))

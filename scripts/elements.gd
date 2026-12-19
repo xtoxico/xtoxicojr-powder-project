@@ -281,7 +281,7 @@ const DATA: Dictionary = {
 	},
 	SPARK: {
 		"name": "Chispa",
-		"key": "Y",
+		"key": "Z",
 		"category": Category.GAS,
 		"color": Color(1.0, 0.96, 0.35, 1.0),
 		"variation": 0.12,
