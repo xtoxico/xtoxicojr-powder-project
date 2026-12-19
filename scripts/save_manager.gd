@@ -15,6 +15,8 @@ const TEMPLATES: Array[Dictionary] = [
 	{"id": "grav_mag_lab", "name": "Gravedad e Imanes", "description": "Elevador de gravedad + imán aéreo con hierro."},
 	{"id": "nuclear_reactor", "name": "Reactor Nuclear", "description": "Núcleo de Plutonio con agua y barras de Grafito."},
 	{"id": "laser_electronics", "name": "Láser y LEDs", "description": "Láser rebotando en espejo + Batería, Switch y LEDs."},
+	{"id": "music_machine", "name": "Máquina Musical", "description": "Secuenciador musical con notas Do-Do+, LEDs y cañón de fuegos artificiales."},
+	{"id": "disaster_fort", "name": "Fortaleza Desastres", "description": "Refugio blindado con cañón y hormigas, listo para meteoritos o tormenta."},
 	{"id": "ice_garden", "name": "Jardín helado", "description": "Plantas, bloques de hielo y agua."},
 ]
 
@@ -127,10 +129,13 @@ static func decode_thumbnail_texture(b64: String) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-static func build_payload(display_name: String, world: VoxelWorld, thumbnail_b64: String = "") -> Dictionary:
+static func build_payload(display_name: String, world: VoxelWorld, thumbnail_b64: String = "", author_name: String = "xtoxicojr") -> Dictionary:
 	var clean_name: String = display_name.strip_edges()
 	if clean_name.is_empty():
 		clean_name = "Mi creación"
+	var clean_author: String = author_name.strip_edges()
+	if clean_author.is_empty():
+		clean_author = "xtoxicojr"
 	var file_id: String = sanitize_id(clean_name)
 
 	var voxel_count: int = 0
@@ -140,9 +145,10 @@ static func build_payload(display_name: String, world: VoxelWorld, thumbnail_b64
 
 	var now_str: String = Time.get_datetime_string_from_system(false, true)
 	return {
-		"version": 4,
+		"version": 5,
 		"id": file_id,
 		"name": clean_name,
+		"author": clean_author,
 		"updated_at": now_str,
 		"timestamp": Time.get_unix_time_from_system(),
 		"size_x": world.size_x,
@@ -176,6 +182,7 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 		"ok": true,
 		"id": str(data.get("id", fallback_id)),
 		"name": str(data.get("name", fallback_id)),
+		"author": str(data.get("author", "xtoxicojr")),
 		"size_x": sx,
 		"size_y": sy,
 		"size_z": sz,
@@ -185,9 +192,9 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 	}
 
 
-static func save_creation(display_name: String, world: VoxelWorld, thumbnail_b64: String = "") -> Dictionary:
+static func save_creation(display_name: String, world: VoxelWorld, thumbnail_b64: String = "", author_name: String = "xtoxicojr") -> Dictionary:
 	_ensure_dir()
-	var payload: Dictionary = build_payload(display_name, world, thumbnail_b64)
+	var payload: Dictionary = build_payload(display_name, world, thumbnail_b64, author_name)
 	var path: String = "%s/%s.json" % [SAVE_DIR, payload["id"]]
 
 	var file := FileAccess.open(path, FileAccess.WRITE)
@@ -246,6 +253,7 @@ static func list_creations() -> Array[Dictionary]:
 					results.append({
 						"id": str(d.get("id", fname.get_basename())),
 						"name": str(d.get("name", fname.get_basename())),
+						"author": str(d.get("author", "xtoxicojr")),
 						"updated_at": str(d.get("updated_at", "")),
 						"timestamp": int(d.get("timestamp", 0)),
 						"voxel_count": int(d.get("voxel_count", 0)),

@@ -1,7 +1,7 @@
 class_name Elements
 extends Object
 
-## Definición de todos los elementos de "xtoxicojr powder project" (v0.5).
+## Definición de todos los elementos de "xtoxicojr powder project" (v0.6 Ultimate).
 
 const EMPTY: int = 0
 const SAND: int = 1
@@ -35,6 +35,15 @@ const MIRROR: int = 28
 const BATTERY: int = 29
 const SWITCH: int = 30
 const LED: int = 31
+const SNOW: int = 32
+const FIREWORK: int = 33
+const ANT: int = 34
+const VIRUS: int = 35
+const CURE: int = 36
+const NOTE_BLOCK: int = 37
+const DELAY: int = 38
+const NOT_GATE: int = 39
+const CANNON: int = 40
 
 const AMBIENT_TEMP: float = 22.0
 
@@ -108,8 +117,14 @@ const DATA: Dictionary = {
 		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
 		"acid_proof": false, "magnetic": false, "default_temp": -18.0, "conductivity": 0.22,
 	},
+	SNOW: {
+		"name": "Nieve", "key": "", "tab": "basic",
+		"category": Category.POWDER, "color": Color(0.92, 0.96, 1.0, 1.0), "variation": 0.04,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": -8.0, "conductivity": 0.15,
+	},
 	PLANT: {
-		"name": "Planta", "key": "P", "tab": "basic",
+		"name": "Planta", "key": "P", "tab": "life",
 		"category": Category.SOLID, "color": Color(0.22, 0.72, 0.28, 1.0), "variation": 0.10,
 		"flammable": true, "explosive": false, "emissive": false, "translucent": false,
 		"acid_proof": false, "magnetic": false, "default_temp": 22.0, "conductivity": 0.10,
@@ -204,6 +219,30 @@ const DATA: Dictionary = {
 		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
 		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.20,
 	},
+	NOTE_BLOCK: {
+		"name": "Nota Musical", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.86, 0.36, 0.92, 1.0), "variation": 0.03,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.20,
+	},
+	DELAY: {
+		"name": "Temporizador", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.28, 0.62, 0.88, 1.0), "variation": 0.03,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.20,
+	},
+	NOT_GATE: {
+		"name": "Puerta NOT", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.95, 0.48, 0.18, 1.0), "variation": 0.03,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.20,
+	},
+	CANNON: {
+		"name": "Cañón", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.26, 0.28, 0.36, 1.0), "variation": 0.03,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.30,
+	},
 	PLUTONIUM: {
 		"name": "Plutonio", "key": "", "tab": "nuclear",
 		"category": Category.POWDER, "color": Color(0.28, 0.88, 0.34, 1.0), "variation": 0.10,
@@ -240,24 +279,51 @@ const DATA: Dictionary = {
 		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
 		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.25,
 	},
+	FIREWORK: {
+		"name": "Fuego Artif.", "key": "", "tab": "life",
+		"category": Category.GAS, "color": Color(1.0, 0.32, 0.78, 1.0), "variation": 0.15,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 40.0, "conductivity": 0.10,
+	},
+	ANT: {
+		"name": "Hormiga 3D", "key": "", "tab": "life",
+		"category": Category.SPECIAL, "color": Color(0.95, 0.52, 0.12, 1.0), "variation": 0.08,
+		"flammable": true, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 25.0, "conductivity": 0.10,
+	},
+	VIRUS: {
+		"name": "Virus", "key": "", "tab": "life",
+		"category": Category.SPECIAL, "color": Color(0.78, 0.12, 0.88, 1.0), "variation": 0.12,
+		"flammable": true, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": false, "magnetic": false, "default_temp": 30.0, "conductivity": 0.10,
+	},
+	CURE: {
+		"name": "Cura", "key": "", "tab": "life",
+		"category": Category.LIQUID, "color": Color(0.16, 0.96, 0.82, 1.0), "variation": 0.06,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.20,
+	},
 }
 
 const PALETTE_ORDER: Array[int] = [
-	SAND, STONE, WATER, WOOD, FIRE, SMOKE, LAVA, TNT, ICE, PLANT, OIL, GUNPOWDER,
+	SAND, STONE, WATER, WOOD, FIRE, SMOKE, LAVA, TNT, ICE, SNOW, OIL, GUNPOWDER,
 	ACID, GLASS, NITROGEN, CLONE, VOID, GPUMP, MAGNET, IRON_DUST,
-	METAL, SPARK, BATTERY, SWITCH, LED,
+	METAL, SPARK, BATTERY, SWITCH, LED, NOTE_BLOCK, DELAY, NOT_GATE, CANNON,
 	PLUTONIUM, NEUTRON, GRAPHITE, LASER, PHOTON, MIRROR,
+	PLANT, FIREWORK, ANT, VIRUS, CURE,
 	EMPTY,
 ]
 
 const DIR_6: Array[Vector3i] = [
-	Vector3i(1, 0, 0),   # 0: +X
-	Vector3i(-1, 0, 0),  # 1: -X
-	Vector3i(0, 1, 0),   # 2: +Y
-	Vector3i(0, -1, 0),  # 3: -Y
-	Vector3i(0, 0, 1),   # 4: +Z
-	Vector3i(0, 0, -1),  # 5: -Z
+	Vector3i(1, 0, 0),
+	Vector3i(-1, 0, 0),
+	Vector3i(0, 1, 0),
+	Vector3i(0, -1, 0),
+	Vector3i(0, 0, 1),
+	Vector3i(0, 0, -1),
 ]
+
+const NOTE_NAMES: Array[String] = ["Do", "Re", "Mi", "Fa", "Sol", "La", "Si", "Do+"]
 
 
 static func get_default_temp(element_id: int) -> float:
@@ -301,67 +367,45 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 		return Color(1.0, 0.94, 0.35, 1.0)
 	if element_id == METAL and aux > 0:
 		return Color(0.75, 0.78, 0.62, 1.0)
-
 	if element_id == SWITCH:
-		if aux >= 1:
-			return Color(0.22, 0.95, 0.45, 1.0)
-		return base
-
+		return Color(0.22, 0.95, 0.45, 1.0) if aux >= 1 else base
 	if element_id == LED:
 		if aux > 0:
-			var hue: float = float(seed_byte) / 255.0
-			return Color.from_hsv(hue, 0.88, 1.0, 1.0)
+			return Color.from_hsv(float(seed_byte) / 255.0, 0.88, 1.0, 1.0)
 		return base
-
+	if element_id == SPARK and aux > 0:
+		# Chispas de colores para fuegos artificiales!
+		return Color.from_hsv(float(aux) / 255.0, 0.92, 1.0, 1.0)
+	if element_id == NOTE_BLOCK:
+		var note_hue: float = float(aux % 8) / 8.0
+		return Color.from_hsv(note_hue, 0.80, 1.0 if aux >= 16 else 0.72, 1.0)
+	if element_id == DELAY:
+		return Color(0.25, 0.95, 1.0, 1.0) if aux > 0 else base
+	if element_id == NOT_GATE:
+		return Color(1.0, 0.65, 0.22, 1.0) if aux == 0 else Color(0.32, 0.22, 0.18, 1.0)
 	if element_id == GPUMP:
-		if aux == 1:
-			return Color(0.14, 0.88, 0.96, 1.0)
-		if aux == 2:
-			return Color(0.98, 0.36, 0.84, 1.0)
-		if aux == 3:
-			return Color(0.98, 0.72, 0.18, 1.0)
+		if aux == 1: return Color(0.14, 0.88, 0.96, 1.0)
+		if aux == 2: return Color(0.98, 0.36, 0.84, 1.0)
+		if aux == 3: return Color(0.98, 0.72, 0.18, 1.0)
 		return base
-
 	if element_id == MAGNET:
-		if aux == 1:
-			return Color(0.18, 0.54, 1.0, 1.0)
-		return base
-
+		return Color(0.18, 0.54, 1.0, 1.0) if aux == 1 else base
 	if element_id == CLONE and aux != EMPTY and DATA.has(aux):
-		var target_col: Color = DATA[aux]["color"]
-		return base.lerp(target_col, 0.42)
+		return base.lerp(DATA[aux]["color"], 0.42)
+	if element_id == FIREWORK:
+		return Color.from_hsv(float(seed_byte) / 255.0, 0.90, 1.0, 1.0)
 
 	var col: Color = base
 	if variation > 0.0:
 		var offset: float = (float(seed_byte) / 255.0 * 2.0 - 1.0) * variation
 		if element_id == FIRE:
-			col = Color(
-				clampf(base.r + offset * 0.4, 0.75, 1.0),
-				clampf(base.g + offset * 1.4, 0.14, 0.90),
-				clampf(base.b + offset * 0.3, 0.02, 0.25),
-				1.0
-			)
+			col = Color(clampf(base.r + offset * 0.4, 0.75, 1.0), clampf(base.g + offset * 1.4, 0.14, 0.90), clampf(base.b + offset * 0.3, 0.02, 0.25), 1.0)
 		elif element_id == LAVA:
-			col = Color(
-				clampf(base.r + offset * 0.3, 0.85, 1.0),
-				clampf(base.g + offset * 1.6, 0.10, 0.68),
-				clampf(base.b + offset * 0.2, 0.0, 0.12),
-				1.0
-			)
+			col = Color(clampf(base.r + offset * 0.3, 0.85, 1.0), clampf(base.g + offset * 1.6, 0.10, 0.68), clampf(base.b + offset * 0.2, 0.0, 0.12), 1.0)
 		elif element_id == GLASS:
-			col = Color(
-				clampf(base.r + offset, 0.5, 1.0),
-				clampf(base.g + offset, 0.7, 1.0),
-				clampf(base.b + offset, 0.8, 1.0),
-				base.a
-			)
+			col = Color(clampf(base.r + offset, 0.5, 1.0), clampf(base.g + offset, 0.7, 1.0), clampf(base.b + offset, 0.8, 1.0), base.a)
 		else:
-			col = Color(
-				clampf(base.r + offset, 0.0, 1.0),
-				clampf(base.g + offset, 0.0, 1.0),
-				clampf(base.b + offset, 0.0, 1.0),
-				1.0
-			)
+			col = Color(clampf(base.r + offset, 0.0, 1.0), clampf(base.g + offset, 0.0, 1.0), clampf(base.b + offset, 0.0, 1.0), 1.0)
 
 	if temp_c > 450.0 and not bool(info["emissive"]) and not bool(info["translucent"]):
 		var glow_t: float = clampf((temp_c - 450.0) / 900.0, 0.0, 0.75)
@@ -371,14 +415,13 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 
 
 static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> bool:
-	if element_id == METAL and aux >= 4:
-		return true
-	if element_id == SWITCH and aux >= 1:
-		return true
-	if element_id == LED and aux > 0:
-		return true
-	if temp_c > 650.0 and not is_translucent(element_id):
-		return true
+	if element_id == METAL and aux >= 4: return true
+	if element_id == SWITCH and aux >= 1: return true
+	if element_id == LED and aux > 0: return true
+	if element_id == NOTE_BLOCK and aux >= 16: return true
+	if element_id == DELAY and aux > 0: return true
+	if element_id == NOT_GATE and aux == 0: return true
+	if temp_c > 650.0 and not is_translucent(element_id): return true
 	return DATA.get(element_id, DATA[EMPTY])["emissive"]
 
 

@@ -61,6 +61,7 @@ class CreationsHandler(BaseHTTPRequestHandler):
                         items.append({
                             "id": data.get("id", p.stem),
                             "name": data.get("name", p.stem),
+                            "author": str(data.get("author", "xtoxicojr")),
                             "updated_at": data.get("updated_at", ""),
                             "timestamp": int(data.get("timestamp", int(p.stat().st_mtime))),
                             "voxel_count": int(data.get("voxel_count", 0)),

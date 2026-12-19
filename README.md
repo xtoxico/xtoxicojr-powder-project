@@ -2,18 +2,17 @@
 
 Sandbox 3D de físicas de partículas (vóxeles) inspirado en **The Powder Toy**, hecho con **Godot 4** y jugable desde el navegador en `https://powder.antoniotirado.com`.
 
-## Qué incluye esta versión (v0.5)
+## Qué incluye esta versión (v0.6 — Ultimate Edition)
 
-### 31 elementos + Borrador (con filtros: Todos / Básicos / Lab / Tech / Nuclear)
-- **Básicos:** Arena, Piedra, Agua, Madera, Fuego, Humo, Lava, TNT, Hielo, Planta, Aceite, Pólvora.
-- **Laboratorio:** Ácido, Vidrio transparente, Nitrógeno líquido, Clonador (`CLNE`), Agujero Negro (`VOID`), Bomba de Gravedad (`GPUMP`, 4 modos incluyendo *Eléctrico*), Imán (`MAGNET`), Polvo de Hierro.
-- **Electrónica 3D (Tech):** Metal conductor, Chispa (`Z`), **Batería**, **Interruptor** (encender/apagar con `Shift+Clic` o herramienta *Activar/Girar*) y **LED RGB** (brilla neón en Modo Noche).
-- **Física Nuclear y Láseres:** **Plutonio**, **Neutrones** (reacción en cadena de fisión + calentamiento de agua), **Grafito** (barras de control que absorben neutrones), **Emisor Láser**, **Fotones** y **Espejos** (reflejan rayos 90°).
+### 40 elementos + Borrador (6 filtros: Todos / Básicos / Lab / Tech-Música / Nuclear / Vida-FX)
+- **Básicos:** Arena, Piedra, Agua, Madera, Fuego, Humo, Lava, TNT, Hielo, **Nieve**, Aceite, Pólvora.
+- **Laboratorio:** Ácido, Vidrio transparente, Nitrógeno líquido, Clonador, Agujero Negro, Bomba de Gravedad (4 modos), Imán, Polvo de Hierro.
+- **Tech y Música:** Metal, Chispa (`Z`), Batería, Interruptor, LED RGB, **Nota Musical** (escala Do–Do+), **Temporizador (`DELAY`)**, **Puerta `NOT`** (reloj/oscilador) y **Cañón** (lanza fuegos artificiales o lava al recibir corriente).
+- **Nuclear y Láser:** Plutonio, Neutrones, Grafito, Láser, Fotones, Espejos.
+- **Vida y Efectos:** Planta, **Fuegos Artificiales** (cohetes multicolor), **Hormiga 3D** (excava túneles en arena y come plantas), **Virus** y **Cura**.
 
-### Estampas 3D, Desafíos, Galería con Miniaturas, Modo Foto y Tablet
-- **Estampas 3D:** captura cualquier creación (recorte automático hasta `24³`), guárdala en el servidor y pégala cuantas veces quieras (+ 4 estampas de fábrica).
-- **8 Desafíos Científicos (`Retos`):** logros automáticos con progreso y medallas.
-- **Galería compartida con miniaturas PNG reales** en `serverhome` (`/api/creations` y `/api/stamps`) + **10 plantillas**.
-- **Modo Foto (`F9`):** oculta los menús y permite **descargar captura PNG** directamente.
-- **Soporte táctil:** 1 dedo pinta, 2 dedos rotan la cámara y pellizcan para hacer zoom.
-- **Pinceles Pro** (Atómico a Macro, 5 formas, Bloquear cursor `Y`, Corte Rayos X), **Mapas variables** (`24³` a `56×40×56`), **Termodinámica real (°C)**, **Vista Térmica (`H`)** y **Editor `PROP`**.
+### Clima, Desastres, Cámara Libre, Estilos y Galería Familiar
+- **Clima y Desastres (pestaña `Desastres`):** Lluvia, Nevada, Tormenta Eléctrica, Lluvia Ácida, Lluvia de Meteoritos + botones instantáneos **¡Meteorito YA!** y **¡Rayo YA!**.
+- **Modo Volar por Dentro (`Tab`):** cámara libre estilo Minecraft (`WASD` + `Q`/`E` + Clic Derecho) para explorar tus castillos y reactores desde dentro.
+- **Estilos Visuales 3D:** **Cubos**, **Bloques** (estilo Minecraft) y **Esferas** + **Cielo Estrellado 3D** automático en Modo Noche (`L`).
+- **Galería Familiar en `serverhome`:** firma de **Autor** (*xtoxicojr* / *Papá*), miniaturas PNG automáticas, **Exportar / Importar `.json`**, **12 plantillas**, **Estampas 3D**, **8 Desafíos Científicos**, **Modo Foto (`F9`)** y soporte táctil para tablet.

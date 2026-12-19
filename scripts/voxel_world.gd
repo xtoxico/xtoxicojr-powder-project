@@ -1,9 +1,9 @@
 class_name VoxelWorld
 extends Node3D
 
-## Motor de simulación celular 3D v0.5 para "xtoxicojr powder project".
-## Incluye: 31 elementos + Borrar (Nuclear, Láser/Espejos, Electrónica LED/Switch/Batería,
-## Gravity Pumps, Imanes, Termodinámica °C), Pinceles Pro, Estampas 3D, Misiones y Mapas variables.
+## Motor de simulación celular 3D v0.6 ("Ultimate Edition") para "xtoxicojr powder project".
+## Incluye: 40 elementos + Borrar, Clima y Desastres, Fuegos Artificiales/Hormigas/Virus,
+## Bloques Musicales/Temporizador/Puerta NOT/Cañón, Estilos Visuales + Estrellas 3D y Estampas.
 
 signal stats_changed(voxel_count: int)
 signal element_changed(element_id: int)
@@ -14,6 +14,8 @@ signal tool_mode_changed(tool_mode: int)
 signal paused_changed(is_paused: bool)
 signal sim_speed_changed(speed: float)
 signal gravity_changed(grav_dir: int)
+signal weather_changed(weather: int)
+signal visual_style_changed(style: int)
 signal paint_mode_changed(mode: int)
 signal drop_height_changed(height: int)
 signal slice_y_changed(slice: int)
@@ -44,6 +46,17 @@ const TOOL_COOL: int = 2
 const TOOL_PROP: int = 3
 const TOOL_INTERACT: int = 4
 const TOOL_STAMP: int = 5
+
+const WEATHER_NONE: int = 0
+const WEATHER_RAIN: int = 1
+const WEATHER_SNOW: int = 2
+const WEATHER_STORM: int = 3
+const WEATHER_ACID: int = 4
+const WEATHER_METEOR: int = 5
+
+const STYLE_CUBES: int = 0
+const STYLE_BLOCKS: int = 1
+const STYLE_SPHERES: int = 2
 
 const MAX_UNDO_STEPS: int = 12
 
@@ -78,6 +91,7 @@ var _stroke_active: bool = false
 
 var current_project_name: String = "Bandeja de prueba"
 var current_project_id: String = ""
+var current_author: String = "xtoxicojr"
 
 var current_element: int = Elements.SAND
 var tool_mode: int = TOOL_PAINT
@@ -87,6 +101,8 @@ var brush_overwrite: bool = false
 var is_paused: bool = false
 var sim_speed: float = 1.0
 var gravity_dir: int = -1
+var weather_mode: int = WEATHER_NONE
+var visual_style: int = STYLE_CUBES
 var paint_mode: int = PAINT_MODE_SURFACE
 var drop_height: int = 24
 var slice_y: int = 32
@@ -116,6 +132,10 @@ var _pending_explosions: Array[Dictionary] = []
 var _opaque_mm: MultiMesh
 var _emissive_mm: MultiMesh
 var _glass_mm: MultiMesh
+var _opaque_mat: StandardMaterial3D
+var _emissive_mat: StandardMaterial3D
+var _glass_mat: StandardMaterial3D
+var _starfield_mmi: MultiMeshInstance3D
 var _tank_visuals_root: Node3D
 var _glow_light: OmniLight3D
 var _cursor_mesh: MeshInstance3D
@@ -126,10 +146,7 @@ var _last_hover_sig: String = ""
 var _sfx: SoundFX
 
 const HORIZONTAL_DIRS: Array[Vector2i] = [
-	Vector2i(1, 0),
-	Vector2i(-1, 0),
-	Vector2i(0, 1),
-	Vector2i(0, -1),
+	Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 ]
 
 const DIAGONAL_DIRS: Array[Vector2i] = [
@@ -152,6 +169,7 @@ func _ready() -> void:
 	mission_progress = Missions.load_progress()
 
 	_setup_multimeshes()
+	_setup_starfield()
 	_setup_cursor()
 	_setup_dynamic_light()
 	_allocate_world(size_x, size_y, size_z)
@@ -184,7 +202,7 @@ func record_mission(mission_id: String, amount: int = 1) -> void:
 		Missions.save_progress(mission_progress)
 		mission_completed.emit(str(def["title"]), str(def["desc"]))
 		if _sfx != null:
-			_sfx.play("spark")
+			_sfx.play_note(7)
 	missions_updated.emit(mission_progress)
 
 
@@ -229,6 +247,8 @@ func _allocate_world(sx: int, sy: int, sz: int) -> void:
 	if _glow_light != null:
 		_glow_light.omni_range = float(maxi(size_x, size_z)) * 0.95
 		_glow_light.position = get_world_center()
+	if _starfield_mmi != null:
+		_starfield_mmi.position = get_world_center()
 
 	_undo_stack.clear()
 	_pending_explosions.clear()
@@ -278,45 +298,99 @@ func resize_world(sx: int, sy: int, sz: int, keep_contents: bool = false) -> voi
 	project_changed.emit(current_project_name, "Tamaño de mapa: %d×%d×%d" % [size_x, size_y, size_z])
 
 
-func _create_mm_layer(layer_name: String, mat: StandardMaterial3D, box_size: float) -> MultiMesh:
+func _make_style_mesh(mat: StandardMaterial3D, is_glass: bool = false) -> Mesh:
+	if visual_style == STYLE_SPHERES and not is_glass:
+		var sph := SphereMesh.new()
+		sph.radius = 0.52
+		sph.height = 1.04
+		sph.radial_segments = 8
+		sph.rings = 4
+		sph.material = mat
+		return sph
+	var box := BoxMesh.new()
+	var s: float = 1.0 if visual_style == STYLE_BLOCKS else (0.98 if is_glass else 0.96)
+	box.size = Vector3(s, s, s)
+	box.material = mat
+	return box
+
+
+func _create_mm_layer(layer_name: String, mat: StandardMaterial3D, is_glass: bool = false) -> MultiMesh:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = layer_name
-
-	var box := BoxMesh.new()
-	box.size = Vector3(box_size, box_size, box_size)
-	box.material = mat
-
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = box
+	mm.mesh = _make_style_mesh(mat, is_glass)
 	mm.instance_count = 1
 	mm.visible_instance_count = 0
-
 	mmi.multimesh = mm
 	add_child(mmi)
 	return mm
 
 
 func _setup_multimeshes() -> void:
-	var opaque_mat := StandardMaterial3D.new()
-	opaque_mat.vertex_color_use_as_albedo = true
-	opaque_mat.roughness = 0.72
-	opaque_mat.metallic = 0.08
-	_opaque_mm = _create_mm_layer("OpaqueVoxels", opaque_mat, 0.96)
+	_opaque_mat = StandardMaterial3D.new()
+	_opaque_mat.vertex_color_use_as_albedo = true
+	_opaque_mat.roughness = 0.72
+	_opaque_mat.metallic = 0.08
+	_opaque_mm = _create_mm_layer("OpaqueVoxels", _opaque_mat, false)
 
-	var emissive_mat := StandardMaterial3D.new()
-	emissive_mat.vertex_color_use_as_albedo = true
-	emissive_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_emissive_mm = _create_mm_layer("EmissiveVoxels", emissive_mat, 0.97)
+	_emissive_mat = StandardMaterial3D.new()
+	_emissive_mat.vertex_color_use_as_albedo = true
+	_emissive_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_emissive_mm = _create_mm_layer("EmissiveVoxels", _emissive_mat, false)
 
-	var glass_mat := StandardMaterial3D.new()
-	glass_mat.vertex_color_use_as_albedo = true
-	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass_mat.roughness = 0.12
-	glass_mat.metallic = 0.10
-	glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
-	_glass_mm = _create_mm_layer("GlassVoxels", glass_mat, 0.98)
+	_glass_mat = StandardMaterial3D.new()
+	_glass_mat.vertex_color_use_as_albedo = true
+	_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_glass_mat.roughness = 0.12
+	_glass_mat.metallic = 0.10
+	_glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
+	_glass_mm = _create_mm_layer("GlassVoxels", _glass_mat, true)
+
+
+func set_visual_style(style: int) -> void:
+	visual_style = clampi(style, STYLE_CUBES, STYLE_SPHERES)
+	if _opaque_mm != null:
+		_opaque_mm.mesh = _make_style_mesh(_opaque_mat, false)
+	if _emissive_mm != null:
+		_emissive_mm.mesh = _make_style_mesh(_emissive_mat, false)
+	if _glass_mm != null:
+		_glass_mm.mesh = _make_style_mesh(_glass_mat, true)
+	visual_style_changed.emit(visual_style)
+
+
+func _setup_starfield() -> void:
+	_starfield_mmi = MultiMeshInstance3D.new()
+	_starfield_mmi.name = "NightStarfield"
+
+	var star_box := BoxMesh.new()
+	star_box.size = Vector3(0.75, 0.75, 0.75)
+	var star_mat := StandardMaterial3D.new()
+	star_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	star_mat.vertex_color_use_as_albedo = true
+	star_box.material = star_mat
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = star_box
+	var star_count: int = 320
+	mm.instance_count = star_count
+	for i in range(star_count):
+		var theta: float = randf() * TAU
+		var phi: float = acos(randf_range(-0.6, 1.0))
+		var dist: float = randf_range(115.0, 170.0)
+		var pos := Vector3(sin(phi) * cos(theta), cos(phi), sin(phi) * sin(theta)) * dist
+		var sc: float = randf_range(0.55, 1.6)
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc, sc)), pos))
+		var tint: float = randf()
+		var col: Color = Color(0.82, 0.90, 1.0) if tint < 0.6 else (Color(1.0, 0.94, 0.75) if tint < 0.88 else Color(0.75, 0.82, 1.0))
+		mm.set_instance_color(i, col)
+
+	_starfield_mmi.multimesh = mm
+	_starfield_mmi.visible = false
+	add_child(_starfield_mmi)
 
 
 func _setup_dynamic_light() -> void:
@@ -396,20 +470,109 @@ func _rebuild_tank_visuals() -> void:
 func _setup_cursor() -> void:
 	_cursor_mesh = MeshInstance3D.new()
 	_cursor_mesh.name = "BrushCursor"
-
 	var box := BoxMesh.new()
 	box.size = Vector3.ONE
-
 	_cursor_material = StandardMaterial3D.new()
 	_cursor_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_cursor_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_cursor_material.albedo_color = Color(1.0, 0.9, 0.4, 0.35)
 	_cursor_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-
 	_cursor_mesh.mesh = box
 	_cursor_mesh.material_override = _cursor_material
 	_cursor_mesh.visible = false
 	add_child(_cursor_mesh)
+
+
+# ==============================================================================
+# CLIMA Y DESASTRES NATURALES
+# ==============================================================================
+
+func set_weather_mode(mode: int) -> void:
+	weather_mode = clampi(mode, WEATHER_NONE, WEATHER_METEOR)
+	weather_changed.emit(weather_mode)
+
+
+func trigger_lightning() -> void:
+	var lx: int = randi_range(2, size_x - 3)
+	var lz: int = randi_range(2, size_z - 3)
+	var hit_y: int = 0
+	for y in range(size_y - 1, -1, -1):
+		var mat: int = grid[_idx(lx, y, lz)]
+		if mat != Elements.EMPTY:
+			hit_y = y
+			if mat == Elements.METAL or mat == Elements.LED:
+				aux_data[_idx(lx, y, lz)] = 5
+			elif Elements.is_explosive(mat):
+				_queue_explosion(Vector3i(lx, y, lz), 4)
+			elif Elements.is_flammable(mat):
+				set_voxel(lx, y, lz, Elements.FIRE)
+			else:
+				temp[_idx(lx, y, lz)] = minf(temp[_idx(lx, y, lz)] + 600.0, 2500.0)
+			break
+		set_voxel(lx, y, lz, Elements.SPARK)
+		if randf() < 0.35 and lx + 1 < size_x:
+			lx = clampi(lx + randi_range(-1, 1), 1, size_x - 2)
+	if hit_y < size_y - 1:
+		set_voxel(lx, mini(hit_y + 1, size_y - 1), lz, Elements.FIRE)
+	explosion_happened.emit(0.45)
+	if _sfx != null:
+		_sfx.play("spark")
+	_dirty = true
+
+
+func trigger_meteor() -> void:
+	var mx: int = randi_range(3, size_x - 4)
+	var mz: int = randi_range(3, size_z - 4)
+	var impact_y: int = 1
+	for y in range(size_y - 2, 0, -1):
+		if grid[_idx(mx, y, mz)] != Elements.EMPTY:
+			impact_y = y
+			break
+	# Estela de fuego arriba + explosión con lava en el impacto
+	for y in range(impact_y + 1, mini(size_y - 1, impact_y + 10)):
+		if grid[_idx(mx, y, mz)] == Elements.EMPTY:
+			set_voxel(mx, y, mz, Elements.FIRE if randf() < 0.6 else Elements.SMOKE)
+	_queue_explosion(Vector3i(mx, impact_y, mz), 3)
+	# Núcleo fundido del meteorito
+	paint_brush(Vector3i(mx, mini(size_y - 2, impact_y + 3), mz), 1, Elements.LAVA, BRUSH_SPHERE, true)
+	if _sfx != null:
+		_sfx.play("boom")
+
+
+func _step_weather() -> void:
+	if weather_mode == WEATHER_NONE:
+		return
+	var top_y: int = size_y - 1
+	match weather_mode:
+		WEATHER_RAIN:
+			for _k in range(3):
+				var rx: int = randi() % size_x
+				var rz: int = randi() % size_z
+				if grid[_idx(rx, top_y, rz)] == Elements.EMPTY:
+					set_voxel(rx, top_y, rz, Elements.WATER)
+		WEATHER_SNOW:
+			for _k in range(2):
+				var sx: int = randi() % size_x
+				var sz: int = randi() % size_z
+				if grid[_idx(sx, top_y, sz)] == Elements.EMPTY:
+					set_voxel(sx, top_y, sz, Elements.SNOW)
+		WEATHER_ACID:
+			for _k in range(2):
+				var ax: int = randi() % size_x
+				var az: int = randi() % size_z
+				if grid[_idx(ax, top_y, az)] == Elements.EMPTY:
+					set_voxel(ax, top_y, az, Elements.ACID)
+		WEATHER_STORM:
+			for _k in range(3):
+				var rx: int = randi() % size_x
+				var rz: int = randi() % size_z
+				if grid[_idx(rx, top_y, rz)] == Elements.EMPTY:
+					set_voxel(rx, top_y, rz, Elements.WATER)
+			if (_tick_counter % 22) == 0:
+				trigger_lightning()
+		WEATHER_METEOR:
+			if (_tick_counter % 28) == 0:
+				trigger_meteor()
 
 
 # ==============================================================================
@@ -456,8 +619,7 @@ func paste_stamp(anchor: Vector3i, stamp: Dictionary) -> void:
 	var ox: int = anchor.x - sx / 2
 	var oy: int = anchor.y
 	var oz: int = anchor.z - sz / 2
-	var cells: Array = stamp["cells"]
-	for c in cells:
+	for c in stamp["cells"]:
 		if not (c is Array) or c.size() < 4:
 			continue
 		var px: int = ox + int(c[0])
@@ -478,7 +640,6 @@ func interact_at_cell(cell: Vector3i) -> void:
 	var mat: int = grid[i]
 	match mat:
 		Elements.SWITCH:
-			# Alternar encendido/apagado (0 <-> 1) en bloque contiguo de interruptor
 			var new_state: int = 0 if aux_data[i] >= 1 else 1
 			aux_data[i] = new_state
 			for off in NEIGHBORS_6:
@@ -493,11 +654,19 @@ func interact_at_cell(cell: Vector3i) -> void:
 			project_changed.emit(current_project_name, "Interruptor: %s" % ("ENCENDIDO" if new_state == 1 else "APAGADO"))
 			if _sfx != null:
 				_sfx.play("spark" if new_state == 1 else "tick")
-		Elements.LASER:
+		Elements.NOTE_BLOCK:
+			var note: int = ((aux_data[i] & 7) + 1) % 8
+			aux_data[i] = 16 + note
+			_dirty = true
+			project_changed.emit(current_project_name, "Nota Musical: %s" % Elements.NOTE_NAMES[note])
+			if _sfx != null:
+				_sfx.play_note(note)
+		Elements.LASER, Elements.CANNON:
 			aux_data[i] = (aux_data[i] + 1) % 6
 			_dirty = true
 			var dir_names: Array[String] = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
-			project_changed.emit(current_project_name, "Láser dirección: %s" % dir_names[aux_data[i]])
+			var label: String = "Láser" if mat == Elements.LASER else "Cañón"
+			project_changed.emit(current_project_name, "%s dirección: %s" % [label, dir_names[aux_data[i]]])
 			if _sfx != null:
 				_sfx.play("tick")
 		Elements.MIRROR:
@@ -523,6 +692,8 @@ func interact_at_cell(cell: Vector3i) -> void:
 
 
 func _apply_lighting_mode() -> void:
+	if _starfield_mmi != null:
+		_starfield_mmi.visible = night_mode
 	var parent_node: Node = get_parent()
 	if parent_node == null:
 		return
@@ -544,10 +715,10 @@ func _apply_lighting_mode() -> void:
 		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
 			var sky_mat: ProceduralSkyMaterial = env.sky.sky_material
 			if night_mode:
-				sky_mat.sky_top_color = Color(0.015, 0.02, 0.05, 1.0)
-				sky_mat.sky_horizon_color = Color(0.04, 0.05, 0.10, 1.0)
+				sky_mat.sky_top_color = Color(0.01, 0.015, 0.04, 1.0)
+				sky_mat.sky_horizon_color = Color(0.03, 0.04, 0.09, 1.0)
 				sky_mat.ground_bottom_color = Color(0.01, 0.01, 0.02, 1.0)
-				sky_mat.ground_horizon_color = Color(0.03, 0.04, 0.07, 1.0)
+				sky_mat.ground_horizon_color = Color(0.02, 0.03, 0.06, 1.0)
 			else:
 				sky_mat.sky_top_color = Color(0.11, 0.15, 0.24, 1.0)
 				sky_mat.sky_horizon_color = Color(0.20, 0.25, 0.36, 1.0)
@@ -567,7 +738,7 @@ func is_sound_enabled() -> bool:
 
 
 # ==============================================================================
-# DESHACER (Ctrl+Z)
+# DESHACER Y CREACIONES
 # ==============================================================================
 
 func push_undo() -> void:
@@ -599,10 +770,6 @@ func undo() -> void:
 	_dirty = true
 	project_changed.emit(current_project_name, "Deshacer aplicado")
 
-
-# ==============================================================================
-# CREACIONES: Plantillas, Guardar, Cargar, Reiniciar (Snapshot)
-# ==============================================================================
 
 func save_snapshot(status_msg: String = "Punto de reinicio guardado") -> void:
 	_snapshot_grid = grid.duplicate()
@@ -662,14 +829,18 @@ func apply_loaded_payload(res: Dictionary) -> bool:
 	_mark_all_layers_active()
 	current_project_name = res["name"]
 	current_project_id = res["id"]
+	if res.has("author") and not str(res["author"]).is_empty():
+		current_author = str(res["author"])
 	save_snapshot("")
 	_dirty = true
 	project_changed.emit(current_project_name, "Cargado: %s (%d×%d×%d)" % [current_project_name, size_x, size_y, size_z])
 	return true
 
 
-func save_creation_as(display_name: String, thumbnail_b64: String = "") -> Dictionary:
-	var res: Dictionary = SaveManager.save_creation(display_name, self, thumbnail_b64)
+func save_creation_as(display_name: String, thumbnail_b64: String = "", author_name: String = "") -> Dictionary:
+	var use_author: String = author_name.strip_edges() if not author_name.strip_edges().is_empty() else current_author
+	current_author = use_author
+	var res: Dictionary = SaveManager.save_creation(display_name, self, thumbnail_b64, use_author)
 	if res.get("ok", false):
 		current_project_name = res["name"]
 		current_project_id = res["id"]
@@ -691,6 +862,7 @@ func load_template(template_id: String) -> void:
 	_pending_explosions.clear()
 	current_project_id = ""
 	set_slice_y(size_y)
+	set_weather_mode(WEATHER_NONE)
 
 	match template_id:
 		"empty":
@@ -719,6 +891,12 @@ func load_template(template_id: String) -> void:
 		"laser_electronics":
 			current_project_name = "Láser y Electrónica"
 			_build_template_laser_electronics()
+		"music_machine":
+			current_project_name = "Máquina Musical RGB"
+			_build_template_music_machine()
+		"disaster_fort":
+			current_project_name = "Fortaleza vs Desastres"
+			_build_template_disaster_fort()
 		"ice_garden":
 			current_project_name = "Jardín helado"
 			_build_template_ice_garden()
@@ -737,20 +915,14 @@ func _rebuild_seeds_and_life(reset_temps: bool = true) -> void:
 		color_seed[i] = randi() & 0xFF
 		if reset_temps:
 			temp[i] = Elements.get_default_temp(mat)
-		if mat == Elements.FIRE:
-			life[i] = randi_range(12, 30)
-		elif mat == Elements.SMOKE:
-			life[i] = randi_range(24, 58)
-		elif mat == Elements.SPARK:
-			life[i] = randi_range(6, 14)
-		elif mat == Elements.NITROGEN:
-			life[i] = randi_range(55, 130)
-		elif mat == Elements.NEUTRON:
-			life[i] = randi_range(24, 48)
-		elif mat == Elements.PHOTON:
-			life[i] = 36
-		else:
-			life[i] = 0
+		if mat == Elements.FIRE: life[i] = randi_range(12, 30)
+		elif mat == Elements.SMOKE: life[i] = randi_range(24, 58)
+		elif mat == Elements.SPARK: life[i] = randi_range(6, 14)
+		elif mat == Elements.NITROGEN: life[i] = randi_range(55, 130)
+		elif mat == Elements.NEUTRON: life[i] = randi_range(24, 48)
+		elif mat == Elements.PHOTON: life[i] = 36
+		elif mat == Elements.FIREWORK: life[i] = randi_range(14, 24)
+		else: life[i] = 0
 
 
 func _build_template_demo() -> void:
@@ -802,10 +974,8 @@ func _build_template_tnt_castle() -> void:
 				var on_wall: bool = (x == cx - 6 or x == cx + 6 or z == cz - 6 or z == cz + 6)
 				var is_corner: bool = (abs(x - cx) >= 5 and abs(z - cz) >= 5)
 				if on_wall:
-					if is_corner or y <= 3:
-						set_voxel(x, y, z, Elements.STONE)
-					elif y <= 7:
-						set_voxel(x, y, z, Elements.WOOD)
+					if is_corner or y <= 3: set_voxel(x, y, z, Elements.STONE)
+					elif y <= 7: set_voxel(x, y, z, Elements.WOOD)
 	for x in range(cx - 5, cx + 6):
 		for z in range(cz - 5, cz + 6):
 			set_voxel(x, 7, z, Elements.WOOD)
@@ -828,10 +998,8 @@ func _build_template_acid_lab() -> void:
 		for x in range(cx - 4, cx + 5):
 			for z in range(cz - 4, cz + 5):
 				var wall: bool = (y == 9 or x == cx - 4 or x == cx + 4 or z == cz - 4 or z == cz + 4)
-				if wall:
-					set_voxel(x, y, z, Elements.GLASS)
-				elif y <= 14:
-					set_voxel(x, y, z, Elements.ACID)
+				if wall: set_voxel(x, y, z, Elements.GLASS)
+				elif y <= 14: set_voxel(x, y, z, Elements.ACID)
 
 
 func _build_template_detonator() -> void:
@@ -871,7 +1039,6 @@ func _build_template_grav_mag_lab() -> void:
 		for dz in range(-1, 2):
 			set_voxel(gx + dx, 1, cz + dz, Elements.GPUMP, 1)
 	paint_brush(Vector3i(gx, 4, cz), 1, Elements.SAND, BRUSH_CUBE, false)
-
 	var mx: int = mini(size_x - 7, cx + 6)
 	paint_brush(Vector3i(mx, 11, cz), 1, Elements.MAGNET, BRUSH_SPHERE, false)
 	paint_brush(Vector3i(mx, 3, cz), 2, Elements.IRON_DUST, BRUSH_SPHERE, false)
@@ -880,26 +1047,20 @@ func _build_template_grav_mag_lab() -> void:
 func _build_template_nuclear_reactor() -> void:
 	var cx: int = size_x / 2
 	var cz: int = size_z / 2
-	# Base blindada de Grafito
 	for x in range(cx - 7, cx + 8):
 		for z in range(cz - 7, cz + 8):
 			set_voxel(x, 0, z, Elements.GRAPHITE)
-	# Vasija de Vidrio transparente rellena de Agua refrigerante
 	for y in range(1, 13):
 		for x in range(cx - 5, cx + 6):
 			for z in range(cz - 5, cz + 6):
 				var wall: bool = (x == cx - 5 or x == cx + 5 or z == cz - 5 or z == cz + 5)
-				if wall:
-					set_voxel(x, y, z, Elements.GLASS)
-				elif y <= 9:
-					set_voxel(x, y, z, Elements.WATER)
-	# 4 barras de combustible de Plutonio en el núcleo
+				if wall: set_voxel(x, y, z, Elements.GLASS)
+				elif y <= 9: set_voxel(x, y, z, Elements.WATER)
 	for y in range(2, 8):
 		set_voxel(cx - 2, y, cz, Elements.PLUTONIUM)
 		set_voxel(cx + 2, y, cz, Elements.PLUTONIUM)
 		set_voxel(cx, y, cz - 2, Elements.PLUTONIUM)
 		set_voxel(cx, y, cz + 2, Elements.PLUTONIUM)
-	# Barra central de control de Grafito (¡bórrala para provocar reacción en cadena!)
 	for y in range(1, 12):
 		set_voxel(cx, y, cz, Elements.GRAPHITE)
 
@@ -910,17 +1071,14 @@ func _build_template_laser_electronics() -> void:
 	for x in range(3, size_x - 3):
 		for z in range(3, size_z - 3):
 			set_voxel(x, 0, z, Elements.STONE)
-	# Circuito óptico: Láser (+X) -> Espejo (+X -> +Z) -> Arena/Objetivo para fundir en Vidrio!
 	var lx: int = maxi(4, cx - 9)
 	var mx: int = mini(size_x - 6, cx + 6)
 	var tz: int = mini(size_z - 5, cz + 8)
-	set_voxel(lx, 3, cz - 4, Elements.LASER, 0) # Dispara +X
-	set_voxel(mx, 3, cz - 4, Elements.MIRROR, 0) # Rebota +X hacia +Z
+	set_voxel(lx, 3, cz - 4, Elements.LASER, 0)
+	set_voxel(mx, 3, cz - 4, Elements.MIRROR, 0)
 	for dy in range(1, 5):
 		for dx in range(-1, 2):
 			set_voxel(mx + dx, dy, tz, Elements.SAND)
-
-	# Circuito electrónico: Batería -> Interruptor (ON) -> Metal -> Arco de LEDs RGB!
 	var ex: int = maxi(5, cx - 7)
 	set_voxel(ex, 1, cz + 5, Elements.BATTERY)
 	set_voxel(ex + 1, 1, cz + 5, Elements.SWITCH, 1)
@@ -931,14 +1089,66 @@ func _build_template_laser_electronics() -> void:
 		set_voxel(ex + 9, y, cz + 5, Elements.LED)
 
 
+func _build_template_music_machine() -> void:
+	var cz: int = size_z / 2
+	for x in range(2, size_x - 2):
+		for z in range(cz - 4, cz + 5):
+			set_voxel(x, 0, z, Elements.STONE)
+	# Secuenciador musical: NOT_GATE (reloj) -> Switch -> cadena de DELAY + NOTE_BLOCK (Do..Do+) + LEDs!
+	set_voxel(3, 1, cz, Elements.NOT_GATE, 0)
+	set_voxel(4, 1, cz, Elements.SWITCH, 1)
+	var x_pos: int = 5
+	for note in range(8):
+		if x_pos + 2 >= size_x - 2:
+			break
+		set_voxel(x_pos, 1, cz, Elements.DELAY, 0)
+		set_voxel(x_pos + 1, 1, cz, Elements.METAL, 0)
+		set_voxel(x_pos + 1, 2, cz, Elements.NOTE_BLOCK, note)
+		set_voxel(x_pos + 1, 3, cz, Elements.LED, 0)
+		set_voxel(x_pos + 1, 4, cz, Elements.LED, 0)
+		x_pos += 2
+	# Cañón de fuegos artificiales al final de la melodía!
+	if x_pos < size_x - 2:
+		set_voxel(x_pos, 1, cz, Elements.CANNON, 2) # Dispara hacia arriba (+Y)!
+
+
+func _build_template_disaster_fort() -> void:
+	var cx: int = size_x / 2
+	var cz: int = size_z / 2
+	for x in range(2, size_x - 2):
+		for z in range(2, size_z - 2):
+			set_voxel(x, 0, z, Elements.STONE)
+			if abs(x - cx) > 6 or abs(z - cz) > 6:
+				set_voxel(x, 1, z, Elements.SAND)
+	# Refugio blindado de Grafito + cúpula de Vidrio
+	for y in range(1, 8):
+		for x in range(cx - 5, cx + 6):
+			for z in range(cz - 5, cz + 6):
+				var wall: bool = (x == cx - 5 or x == cx + 5 or z == cz - 5 or z == cz + 5)
+				if wall:
+					set_voxel(x, y, z, Elements.GRAPHITE if y <= 4 else Elements.GLASS)
+	for x in range(cx - 5, cx + 6):
+		for z in range(cz - 5, cz + 6):
+			set_voxel(x, 8, z, Elements.GLASS)
+	# Cañón antiaéreo en la azotea con interruptor
+	set_voxel(cx, 9, cz, Elements.CANNON, 2)
+	set_voxel(cx + 1, 9, cz, Elements.SWITCH, 0)
+	set_voxel(cx + 2, 9, cz, Elements.BATTERY)
+	# Plantas y Hormigas 3D alrededor
+	for k in range(6):
+		var px: int = clampi(cx - 9 + k * 3, 3, size_x - 4)
+		set_voxel(px, 2, cz + 8, Elements.PLANT)
+		set_voxel(px, 3, cz + 8, Elements.PLANT)
+		set_voxel(px, 2, cz - 8, Elements.ANT)
+
+
 func _build_template_ice_garden() -> void:
 	var cx: int = size_x / 2
 	var cz: int = size_z / 2
 	for x in range(4, size_x - 4):
 		for z in range(4, size_z - 4):
 			set_voxel(x, 0, z, Elements.STONE)
-			if x < cx:
-				set_voxel(x, 1, z, Elements.SAND)
+			if x < cx: set_voxel(x, 1, z, Elements.SAND)
 			else:
 				set_voxel(x, 1, z, Elements.WATER)
 				set_voxel(x, 2, z, Elements.WATER)
@@ -1068,10 +1278,7 @@ func set_cursor_lock(locked: bool) -> void:
 		_hover_valid = true
 	cursor_lock_changed.emit(cursor_locked)
 	if cursor_locked:
-		project_changed.emit(
-			current_project_name,
-			"Cursor bloqueado en (%d, %d, %d) [Y]" % [_hover_cell.x, _hover_cell.y, _hover_cell.z]
-		)
+		project_changed.emit(current_project_name, "Cursor bloqueado en (%d, %d, %d) [Y]" % [_hover_cell.x, _hover_cell.y, _hover_cell.z])
 	else:
 		project_changed.emit(current_project_name, "Cursor desbloqueado [Y]")
 
@@ -1120,12 +1327,9 @@ func clear_world(record_undo: bool = true) -> void:
 
 
 func _mark_layer_near(y: int) -> void:
-	if y >= 0 and y < size_y:
-		_layer_active[y] = 1
-	if y - 1 >= 0:
-		_layer_active[y - 1] = 1
-	if y + 1 < size_y:
-		_layer_active[y + 1] = 1
+	if y >= 0 and y < size_y: _layer_active[y] = 1
+	if y - 1 >= 0: _layer_active[y - 1] = 1
+	if y + 1 < size_y: _layer_active[y + 1] = 1
 
 
 func _mark_all_layers_active() -> void:
@@ -1154,20 +1358,18 @@ func set_voxel(x: int, y: int, z: int, element_id: int, aux_val: int = -1) -> vo
 	color_seed[i] = randi() & 0xFF
 	aux_data[i] = maxi(0, aux_val)
 	temp[i] = Elements.get_default_temp(element_id)
-	if element_id == Elements.FIRE:
-		life[i] = randi_range(12, 30)
-	elif element_id == Elements.SMOKE:
-		life[i] = randi_range(24, 58)
-	elif element_id == Elements.SPARK:
-		life[i] = randi_range(6, 14)
-	elif element_id == Elements.NITROGEN:
-		life[i] = randi_range(55, 130)
+	if element_id == Elements.FIRE: life[i] = randi_range(12, 30)
+	elif element_id == Elements.SMOKE: life[i] = randi_range(24, 58)
+	elif element_id == Elements.SPARK: life[i] = randi_range(6, 16)
+	elif element_id == Elements.NITROGEN: life[i] = randi_range(55, 130)
 	elif element_id == Elements.NEUTRON:
 		life[i] = randi_range(24, 48)
-		if aux_val < 0:
-			aux_data[i] = randi() % 6
-	elif element_id == Elements.PHOTON:
-		life[i] = 36
+		if aux_val < 0: aux_data[i] = randi() % 6
+	elif element_id == Elements.PHOTON: life[i] = 36
+	elif element_id == Elements.FIREWORK: life[i] = randi_range(14, 24)
+	elif element_id == Elements.ANT:
+		life[i] = 0
+		if aux_val < 0: aux_data[i] = randi() % 4
 	else:
 		life[i] = 0
 	if element_id != Elements.EMPTY:
@@ -1176,21 +1378,11 @@ func set_voxel(x: int, y: int, z: int, element_id: int, aux_val: int = -1) -> vo
 
 
 func _swap_cells(i1: int, i2: int) -> void:
-	var tmp_g: int = grid[i1]
-	grid[i1] = grid[i2]
-	grid[i2] = tmp_g
-	var tmp_c: int = color_seed[i1]
-	color_seed[i1] = color_seed[i2]
-	color_seed[i2] = tmp_c
-	var tmp_l: int = life[i1]
-	life[i1] = life[i2]
-	life[i2] = tmp_l
-	var tmp_a: int = aux_data[i1]
-	aux_data[i1] = aux_data[i2]
-	aux_data[i2] = tmp_a
-	var tmp_t: float = temp[i1]
-	temp[i1] = temp[i2]
-	temp[i2] = tmp_t
+	var tmp_g: int = grid[i1]; grid[i1] = grid[i2]; grid[i2] = tmp_g
+	var tmp_c: int = color_seed[i1]; color_seed[i1] = color_seed[i2]; color_seed[i2] = tmp_c
+	var tmp_l: int = life[i1]; life[i1] = life[i2]; life[i2] = tmp_l
+	var tmp_a: int = aux_data[i1]; aux_data[i1] = aux_data[i2]; aux_data[i2] = tmp_a
+	var tmp_t: float = temp[i1]; temp[i1] = temp[i2]; temp[i2] = tmp_t
 	_updated[i1] = 1
 	_updated[i2] = 1
 	_dirty = true
@@ -1202,16 +1394,13 @@ func _move_cell(from_i: int, to_i: int, to_y: int = -1) -> void:
 	life[to_i] = life[from_i]
 	aux_data[to_i] = aux_data[from_i]
 	temp[to_i] = temp[from_i]
-
 	grid[from_i] = Elements.EMPTY
 	color_seed[from_i] = 0
 	life[from_i] = 0
 	aux_data[from_i] = 0
 	temp[from_i] = Elements.AMBIENT_TEMP
-
 	_updated[to_i] = 1
-	if to_y >= 0:
-		_mark_layer_near(to_y)
+	if to_y >= 0: _mark_layer_near(to_y)
 	_dirty = true
 
 
@@ -1220,41 +1409,27 @@ func _brush_includes(dx: int, dy: int, dz: int, radius: int, shape: int) -> bool
 		return dx == 0 and dy == 0 and dz == 0
 	var r_sq: int = radius * radius
 	match shape:
-		BRUSH_SPHERE:
-			return dx * dx + dy * dy + dz * dz <= r_sq
-		BRUSH_CUBE:
-			return true
+		BRUSH_SPHERE: return dx * dx + dy * dy + dz * dz <= r_sq
+		BRUSH_CUBE: return true
 		BRUSH_HOLLOW:
 			var d_sq: int = dx * dx + dy * dy + dz * dz
 			var inner_r: int = maxi(0, radius - 1)
 			return d_sq <= r_sq and d_sq >= inner_r * inner_r
-		BRUSH_CYLINDER:
-			return dx * dx + dz * dz <= r_sq
-		BRUSH_SPRAY:
-			return (dx * dx + dy * dy + dz * dz <= r_sq) and randf() < 0.22
+		BRUSH_CYLINDER: return dx * dx + dz * dz <= r_sq
+		BRUSH_SPRAY: return (dx * dx + dy * dy + dz * dz <= r_sq) and randf() < 0.22
 	return true
 
 
-func paint_brush(
-	center: Vector3i,
-	radius: int,
-	element_id: int,
-	shape: int = -1,
-	allow_overwrite: bool = false
-) -> void:
+func paint_brush(center: Vector3i, radius: int, element_id: int, shape: int = -1, allow_overwrite: bool = false) -> void:
 	var use_shape: int = brush_shape if shape == -1 else shape
 	var painted_any: bool = false
-	var default_aux: int = 0
-	if element_id == Elements.GPUMP:
-		default_aux = clampi(prop_aux, 0, 3)
-	elif element_id == Elements.MAGNET:
-		default_aux = clampi(prop_aux, 0, 1)
-	elif element_id == Elements.SWITCH:
-		default_aux = 1
-	elif element_id == Elements.LASER:
-		default_aux = clampi(prop_aux, 0, 5)
-	elif element_id == Elements.MIRROR:
-		default_aux = clampi(prop_aux, 0, 2)
+	var default_aux: int = -1
+	if element_id == Elements.GPUMP: default_aux = clampi(prop_aux, 0, 3)
+	elif element_id == Elements.MAGNET: default_aux = clampi(prop_aux, 0, 1)
+	elif element_id == Elements.SWITCH: default_aux = 1
+	elif element_id == Elements.LASER or element_id == Elements.CANNON: default_aux = clampi(prop_aux, 0, 5)
+	elif element_id == Elements.MIRROR: default_aux = clampi(prop_aux, 0, 2)
+	elif element_id == Elements.NOTE_BLOCK: default_aux = clampi(center.y + prop_aux, 0, 7) % 8
 
 	for dy in range(-radius, radius + 1):
 		for dz in range(-radius, radius + 1):
@@ -1279,10 +1454,9 @@ func paint_brush(
 				painted_any = true
 
 	if painted_any and _sfx != null:
-		if element_id == Elements.SPARK:
-			_sfx.play("spark")
-		else:
-			_sfx.play("tick")
+		if element_id == Elements.SPARK: _sfx.play("spark")
+		elif element_id == Elements.NOTE_BLOCK: _sfx.play_note(maxi(0, default_aux))
+		else: _sfx.play("tick")
 
 
 func apply_property_brush(center: Vector3i, radius: int, mode: int) -> void:
@@ -1325,7 +1499,6 @@ func apply_property_brush(center: Vector3i, radius: int, mode: int) -> void:
 
 func _update_hover_and_paint(delta: float) -> void:
 	_paint_cooldown = maxf(0.0, _paint_cooldown - delta)
-
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_stroke_active = false
 
@@ -1358,14 +1531,9 @@ func _update_hover_and_paint(delta: float) -> void:
 			var ii: int = _idx(inspect_cell.x, inspect_cell.y, inspect_cell.z)
 			var mat: int = grid[ii]
 			_emit_hover_info({
-				"valid": true,
-				"locked": cursor_locked,
-				"element_id": mat,
+				"valid": true, "locked": cursor_locked, "element_id": mat,
 				"name": Elements.get_element_name(mat) if mat != Elements.EMPTY else "Aire",
-				"temp": temp[ii],
-				"aux": aux_data[ii],
-				"life": life[ii],
-				"pos": inspect_cell,
+				"temp": temp[ii], "aux": aux_data[ii], "life": life[ii], "pos": inspect_cell,
 			})
 
 		if tool_mode == TOOL_STAMP and not active_stamp.is_empty():
@@ -1383,18 +1551,12 @@ func _update_hover_and_paint(delta: float) -> void:
 			var diameter: float = 1.0 if tool_mode == TOOL_INTERACT else float(brush_radius * 2 + 1)
 			_cursor_mesh.scale = Vector3(diameter, diameter, diameter)
 			_cursor_mesh.position = Vector3(_hover_cell) + Vector3(0.5, 0.5, 0.5)
-			if cursor_locked:
-				_cursor_material.albedo_color = Color(1.0, 0.88, 0.18, 0.48)
-			elif tool_mode == TOOL_HEAT:
-				_cursor_material.albedo_color = Color(1.0, 0.35, 0.08, 0.42)
-			elif tool_mode == TOOL_COOL:
-				_cursor_material.albedo_color = Color(0.20, 0.78, 1.0, 0.42)
-			elif tool_mode == TOOL_PROP:
-				_cursor_material.albedo_color = Color(0.75, 0.40, 1.0, 0.42)
-			elif tool_mode == TOOL_INTERACT:
-				_cursor_material.albedo_color = Color(0.25, 1.0, 0.55, 0.48)
-			elif current_element == Elements.EMPTY:
-				_cursor_material.albedo_color = Color(1.0, 0.25, 0.25, 0.35)
+			if cursor_locked: _cursor_material.albedo_color = Color(1.0, 0.88, 0.18, 0.48)
+			elif tool_mode == TOOL_HEAT: _cursor_material.albedo_color = Color(1.0, 0.35, 0.08, 0.42)
+			elif tool_mode == TOOL_COOL: _cursor_material.albedo_color = Color(0.20, 0.78, 1.0, 0.42)
+			elif tool_mode == TOOL_PROP: _cursor_material.albedo_color = Color(0.75, 0.40, 1.0, 0.42)
+			elif tool_mode == TOOL_INTERACT: _cursor_material.albedo_color = Color(0.25, 1.0, 0.55, 0.48)
+			elif current_element == Elements.EMPTY: _cursor_material.albedo_color = Color(1.0, 0.25, 0.25, 0.35)
 			else:
 				var base_col: Color = Elements.DATA[current_element]["color"]
 				_cursor_material.albedo_color = Color(base_col.r, base_col.g, base_col.b, 0.38)
@@ -1431,12 +1593,9 @@ func _emit_hover_info(info: Dictionary) -> void:
 	var sig: String = ""
 	if info.get("valid", false):
 		sig = "%s_%d_%d_%d_%d_%d" % [
-			str(info.get("locked", false)),
-			int(info["element_id"]),
-			int(round(float(info["temp"]))),
-			int(info["aux"]),
-			int(info["pos"].x),
-			int(info["pos"].y),
+			str(info.get("locked", false)), int(info["element_id"]),
+			int(round(float(info["temp"]))), int(info["aux"]),
+			int(info["pos"].x), int(info["pos"].y),
 		]
 	if sig != _last_hover_sig:
 		_last_hover_sig = sig
@@ -1457,10 +1616,8 @@ func _raycast_target(origin: Vector3, dir: Vector3) -> Dictionary:
 	var t: float = t_start
 	var last_empty := Vector3i(-1, -1, -1)
 	var direct_hit_mode: bool = (
-		tool_mode == TOOL_HEAT
-		or tool_mode == TOOL_COOL
-		or tool_mode == TOOL_PROP
-		or tool_mode == TOOL_INTERACT
+		tool_mode == TOOL_HEAT or tool_mode == TOOL_COOL
+		or tool_mode == TOOL_PROP or tool_mode == TOOL_INTERACT
 		or (tool_mode == TOOL_PAINT and (current_element == Elements.EMPTY or brush_overwrite))
 	)
 
@@ -1483,10 +1640,8 @@ func _raycast_target(origin: Vector3, dir: Vector3) -> Dictionary:
 	var floor_hit: Dictionary = _intersect_horizontal_plane(origin, dir, 0)
 	if floor_hit["valid"]:
 		return floor_hit
-
 	if last_empty.x != -1:
 		return {"valid": true, "cell": last_empty, "inspect_cell": last_empty}
-
 	return {"valid": false, "cell": Vector3i.ZERO}
 
 
@@ -1509,7 +1664,6 @@ func _intersect_horizontal_plane(origin: Vector3, dir: Vector3, plane_y: int) ->
 func _intersect_ray_aabb(origin: Vector3, dir: Vector3, bmin: Vector3, bmax: Vector3) -> Vector2:
 	var tmin: float = -1e20
 	var tmax: float = 1e20
-
 	for axis in range(3):
 		var o: float = origin[axis]
 		var d: float = dir[axis]
@@ -1521,24 +1675,22 @@ func _intersect_ray_aabb(origin: Vector3, dir: Vector3, bmin: Vector3, bmax: Vec
 			var t1: float = (bmin[axis] - o) * inv_d
 			var t2: float = (bmax[axis] - o) * inv_d
 			if t1 > t2:
-				var tmp: float = t1
-				t1 = t2
-				t2 = tmp
+				var tmp: float = t1; t1 = t2; t2 = tmp
 			tmin = maxf(tmin, t1)
 			tmax = minf(tmax, t2)
 			if tmin > tmax:
 				return Vector2(1.0, -1.0)
-
 	return Vector2(tmin, tmax)
 
 
 # ==============================================================================
-# SIMULACIÓN CELULAR 3D (NUCLEAR + LÁSER + ELECTRÓNICA + TERMO + CAMPOS)
+# SIMULACIÓN CELULAR 3D
 # ==============================================================================
 
 func _simulate_step() -> void:
 	_tick_counter += 1
 	_updated.fill(0)
+	_step_weather()
 
 	if not _pending_explosions.is_empty():
 		var batch: Array[Dictionary] = _pending_explosions.duplicate()
@@ -1550,12 +1702,10 @@ func _simulate_step() -> void:
 			_detonate_at(item["pos"], r)
 		if max_r >= 4:
 			explosion_happened.emit(1.3 if max_r >= 5 else 1.0)
-			if _sfx != null:
-				_sfx.play("boom")
+			if _sfx != null: _sfx.play("boom")
 		else:
 			explosion_happened.emit(0.35)
-			if _sfx != null:
-				_sfx.play("pop")
+			if _sfx != null: _sfx.play("pop")
 
 	var flip_x: bool = (_tick_counter & 1) == 1
 	var flip_z: bool = ((_tick_counter >> 1) & 1) == 1
@@ -1586,11 +1736,9 @@ func _simulate_step() -> void:
 						continue
 
 				if (
-					mat == Elements.FIRE
-					or mat == Elements.SMOKE
-					or mat == Elements.SPARK
-					or mat == Elements.NEUTRON
-					or mat == Elements.PHOTON
+					mat == Elements.FIRE or mat == Elements.SMOKE
+					or mat == Elements.SPARK or mat == Elements.NEUTRON
+					or mat == Elements.PHOTON or mat == Elements.FIREWORK
 				):
 					has_pass2 = true
 					continue
@@ -1600,6 +1748,8 @@ func _simulate_step() -> void:
 				match mat:
 					Elements.SAND, Elements.GUNPOWDER, Elements.IRON_DUST:
 						_step_powder(x, y, z, i)
+					Elements.SNOW:
+						_step_snow(x, y, z, i)
 					Elements.PLUTONIUM:
 						_step_plutonium(x, y, z, i)
 					Elements.WATER:
@@ -1612,8 +1762,14 @@ func _simulate_step() -> void:
 						_step_acid(x, y, z, i)
 					Elements.NITROGEN:
 						_step_nitrogen(x, y, z, i)
+					Elements.CURE:
+						_step_cure(x, y, z, i)
 					Elements.PLANT:
 						_step_plant(x, y, z, i)
+					Elements.ANT:
+						_step_ant(x, y, z, i)
+					Elements.VIRUS:
+						_step_virus(x, y, z, i)
 					Elements.CLONE:
 						_step_clone(x, y, z, i)
 					Elements.VOID:
@@ -1626,6 +1782,16 @@ func _simulate_step() -> void:
 						_step_laser(x, y, z, i)
 					Elements.BATTERY:
 						_step_battery(x, y, z)
+					Elements.NOT_GATE:
+						_step_not_gate(x, y, z, i)
+					Elements.CANNON:
+						_step_cannon(x, y, z, i)
+					Elements.DELAY:
+						if aux_data[i] > 0:
+							_step_delay(x, y, z, i)
+					Elements.NOTE_BLOCK:
+						if aux_data[i] >= 16:
+							_step_note_block(i)
 					Elements.SWITCH:
 						if aux_data[i] >= 2:
 							_step_switch(x, y, z, i)
@@ -1645,20 +1811,15 @@ func _simulate_step() -> void:
 				for zi in range(size_z):
 					var z: int = (size_z - 1 - zi) if flip_z else zi
 					var i: int = _idx(x, y, z)
-					var mat: int = grid[i]
 					if _updated[i] != 0:
 						continue
-					match mat:
-						Elements.FIRE:
-							_step_fire(x, y, z, i)
-						Elements.SMOKE:
-							_step_smoke(x, y, z, i)
-						Elements.SPARK:
-							_step_spark(x, y, z, i)
-						Elements.NEUTRON:
-							_step_neutron(x, y, z, i)
-						Elements.PHOTON:
-							_step_photon(x, y, z, i)
+					match grid[i]:
+						Elements.FIRE: _step_fire(x, y, z, i)
+						Elements.SMOKE: _step_smoke(x, y, z, i)
+						Elements.SPARK: _step_spark(x, y, z, i)
+						Elements.NEUTRON: _step_neutron(x, y, z, i)
+						Elements.PHOTON: _step_photon(x, y, z, i)
+						Elements.FIREWORK: _step_firework(x, y, z, i)
 
 
 func _step_thermo(x: int, y: int, z: int, i: int, mat: int) -> bool:
@@ -1701,10 +1862,9 @@ func _step_thermo(x: int, y: int, z: int, i: int, mat: int) -> bool:
 				grid[i] = Elements.SMOKE
 				life[i] = randi_range(24, 48)
 				_dirty = true
-				if _sfx != null:
-					_sfx.play("sizzle")
+				if _sfx != null: _sfx.play("sizzle")
 				return true
-		Elements.ICE:
+		Elements.ICE, Elements.SNOW:
 			if t >= 2.0:
 				grid[i] = Elements.WATER
 				color_seed[i] = randi() & 0xFF
@@ -1729,7 +1889,7 @@ func _step_thermo(x: int, y: int, z: int, i: int, mat: int) -> bool:
 				color_seed[i] = randi() & 0xFF
 				_dirty = true
 				return true
-		Elements.WOOD, Elements.PLANT:
+		Elements.WOOD, Elements.PLANT, Elements.VIRUS:
 			if t >= 280.0:
 				grid[i] = Elements.FIRE
 				life[i] = randi_range(18, 38)
@@ -1770,14 +1930,322 @@ func _step_thermo(x: int, y: int, z: int, i: int, mat: int) -> bool:
 				_queue_explosion(Vector3i(x, y, z), 5)
 				_dirty = true
 				return true
-
 	return false
 
 
-# --- FÍSICA NUCLEAR Y LÁSER ---
+# --- VIDA, FUEGOS ARTIFICIALES, HORMIGAS, VIRUS, CURA Y NIEVE ---
+
+func _step_snow(x: int, y: int, z: int, i: int) -> void:
+	if randf() < 0.45:
+		return # La nieve cae suavemente más despacio que la arena
+	_step_powder(x, y, z, i)
+
+
+func _step_firework(x: int, y: int, z: int, i: int) -> void:
+	var burst: bool = (life[i] <= 1 or y >= size_y - 2)
+	if not burst:
+		var up_i: int = _idx(x, y + 1, z)
+		if grid[up_i] != Elements.EMPTY:
+			burst = true
+		else:
+			life[i] -= 1
+			var hue_seed: int = color_seed[i]
+			_move_cell(i, up_i, y + 1)
+			color_seed[up_i] = hue_seed
+			# Estela de humo/chispa debajo
+			if randf() < 0.65:
+				set_voxel(x, y, z, Elements.SMOKE)
+				life[i] = randi_range(6, 14)
+				_updated[i] = 1
+			return
+
+	# ¡EXPLOSIÓN MULTICOLOR DE FUEGOS ARTIFICIALES!
+	var base_hue: int = color_seed[i]
+	grid[i] = Elements.EMPTY
+	life[i] = 0
+	var r: int = 3
+	for dy in range(-r, r + 1):
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var dsq: int = dx * dx + dy * dy + dz * dz
+				if dsq > r * r or dsq < 2 or randf() > 0.48:
+					continue
+				var px: int = x + dx
+				var py: int = y + dy
+				var pz: int = z + dz
+				if _in_bounds(px, py, pz) and grid[_idx(px, py, pz)] == Elements.EMPTY:
+					var spark_hue: int = (base_hue + randi_range(-24, 24)) & 0xFF
+					if spark_hue == 0: spark_hue = 1
+					set_voxel(px, py, pz, Elements.SPARK, spark_hue)
+					life[_idx(px, py, pz)] = randi_range(12, 24)
+					_updated[_idx(px, py, pz)] = 1
+	if _sfx != null:
+		_sfx.play("pop")
+	_dirty = true
+
+
+func _step_ant(x: int, y: int, z: int, i: int) -> void:
+	if (_tick_counter & 1) == 1:
+		return
+	# Gravedad si la hormiga está en el aire
+	if gravity_dir != 0:
+		var below_y: int = y + gravity_dir
+		if below_y >= 0 and below_y < size_y and grid[_idx(x, below_y, z)] == Elements.EMPTY:
+			_move_cell(i, _idx(x, below_y, z), below_y)
+			return
+
+	# Cambiar de dirección ocasionalmente
+	var dir_idx: int = aux_data[i] % 4
+	if randf() < 0.22:
+		dir_idx = randi() % 4
+		aux_data[i] = dir_idx
+
+	var d: Vector2i = HORIZONTAL_DIRS[dir_idx]
+	var nx: int = x + d.x
+	var nz: int = z + d.y
+	if not _in_bounds(nx, y, nz):
+		aux_data[i] = (dir_idx + 1) % 4
+		return
+
+	var ni: int = _idx(nx, y, nz)
+	var nmat: int = grid[ni]
+	if nmat == Elements.EMPTY:
+		_move_cell(i, ni, y)
+		return
+	# Excava arena o nieve dejando túneles 3D!
+	if nmat == Elements.SAND or nmat == Elements.SNOW:
+		grid[ni] = Elements.EMPTY
+		_move_cell(i, ni, y)
+		return
+	# Come plantas y puede reproducirse
+	if nmat == Elements.PLANT:
+		grid[ni] = Elements.EMPTY
+		_move_cell(i, ni, y)
+		if randf() < 0.20 and _voxel_count < _total_cells / 2:
+			set_voxel(x, y, z, Elements.ANT)
+			_updated[i] = 1
+		return
+	# Trepa 1 bloque si el espacio de arriba está libre
+	if y + 1 < size_y and grid[_idx(nx, y + 1, nz)] == Elements.EMPTY:
+		_move_cell(i, _idx(nx, y + 1, nz), y + 1)
+		return
+	aux_data[i] = (dir_idx + 1) % 4
+
+
+func _step_virus(x: int, y: int, z: int, _i: int) -> void:
+	if randf() > 0.14:
+		return
+	var off: Vector3i = NEIGHBORS_6[randi() % 6]
+	var nx: int = x + off.x
+	var ny: int = y + off.y
+	var nz: int = z + off.z
+	if not _in_bounds(nx, ny, nz):
+		return
+	var ni: int = _idx(nx, ny, nz)
+	var nmat: int = grid[ni]
+	if nmat == Elements.WOOD or nmat == Elements.PLANT or nmat == Elements.ICE or nmat == Elements.ANT:
+		set_voxel(nx, ny, nz, Elements.VIRUS)
+		_updated[ni] = 1
+
+
+func _step_cure(x: int, y: int, z: int, i: int) -> void:
+	for off in NEIGHBORS_6:
+		var nx: int = x + off.x
+		var ny: int = y + off.y
+		var nz: int = z + off.z
+		if not _in_bounds(nx, ny, nz):
+			continue
+		var ni: int = _idx(nx, ny, nz)
+		if grid[ni] == Elements.VIRUS:
+			set_voxel(nx, ny, nz, Elements.PLANT if randf() < 0.7 else Elements.EMPTY)
+			_updated[ni] = 1
+			if randf() < 0.45:
+				grid[i] = Elements.EMPTY
+				_dirty = true
+				return
+	_step_oil(x, y, z, i)
+
+
+# --- ELECTRÓNICA UNIFICADA (BATERÍA, METAL, SWITCH, LED, NOTA, DELAY, NOT, CAÑÓN) ---
+
+func _energize_neighbors(x: int, y: int, z: int, from_metal: bool = false) -> void:
+	for offset in NEIGHBORS_6:
+		var nx: int = x + offset.x
+		var ny: int = y + offset.y
+		var nz: int = z + offset.z
+		if not _in_bounds(nx, ny, nz):
+			continue
+		var ni: int = _idx(nx, ny, nz)
+		var nmat: int = grid[ni]
+		match nmat:
+			Elements.METAL:
+				if aux_data[ni] == 0:
+					aux_data[ni] = 5
+					temp[ni] = maxf(temp[ni], 90.0)
+					_updated[ni] = 1
+					_dirty = true
+			Elements.SWITCH:
+				if aux_data[ni] == 1:
+					aux_data[ni] = 5
+					_updated[ni] = 1
+					_dirty = true
+			Elements.LED:
+				aux_data[ni] = 6
+				_updated[ni] = 1
+				_dirty = true
+				if night_mode:
+					record_mission("night_leds", 1)
+			Elements.NOTE_BLOCK:
+				if aux_data[ni] < 16:
+					var note_i: int = aux_data[ni] & 7
+					aux_data[ni] = 20 + note_i
+					_updated[ni] = 1
+					_dirty = true
+					if _sfx != null:
+						_sfx.play_note(note_i)
+			Elements.DELAY:
+				if aux_data[ni] == 0:
+					aux_data[ni] = 10
+					_updated[ni] = 1
+					_dirty = true
+			Elements.CANNON:
+				if life[ni] == 0:
+					life[ni] = 16 # Cooldown del cañón
+					_fire_cannon(nx, ny, nz, aux_data[ni])
+			Elements.TNT, Elements.GUNPOWDER:
+				if from_metal:
+					grid[ni] = Elements.FIRE
+					life[ni] = 12
+					temp[ni] = 950.0
+					_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2)
+					record_mission("electric_boom", 1)
+					_updated[ni] = 1
+			_:
+				if from_metal and Elements.is_flammable(nmat) and randf() < 0.35:
+					grid[ni] = Elements.FIRE
+					life[ni] = randi_range(16, 32)
+					temp[ni] = 850.0
+					_updated[ni] = 1
+					_dirty = true
+
+
+func _fire_cannon(x: int, y: int, z: int, dir_val: int) -> void:
+	var d: int = dir_val % 6
+	var off: Vector3i = Elements.DIR_6[d]
+	var nx: int = x + off.x
+	var ny: int = y + off.y
+	var nz: int = z + off.z
+	if not _in_bounds(nx, ny, nz) or grid[_idx(nx, ny, nz)] != Elements.EMPTY:
+		return
+	if d == 2:
+		# Apuntando hacia arriba -> ¡lanza un Fuego Artificial multicolor!
+		set_voxel(nx, ny, nz, Elements.FIREWORK)
+	else:
+		# Apuntando horizontal -> ¡lanza chorro de Lava + Fuego!
+		for dist in range(1, 4):
+			var px: int = x + off.x * dist
+			var py: int = y + off.y * dist
+			var pz: int = z + off.z * dist
+			if _in_bounds(px, py, pz) and grid[_idx(px, py, pz)] == Elements.EMPTY:
+				set_voxel(px, py, pz, Elements.LAVA if dist == 1 else Elements.FIRE)
+	if _sfx != null:
+		_sfx.play("pop")
+
+
+func _step_cannon(_x: int, _y: int, _z: int, i: int) -> void:
+	if life[i] > 0:
+		life[i] -= 1
+
+
+func _step_battery(x: int, y: int, z: int) -> void:
+	if (_tick_counter % 4) != 0:
+		return
+	_energize_neighbors(x, y, z, false)
+
+
+func _step_not_gate(x: int, y: int, z: int, i: int) -> void:
+	var powered: bool = _has_powered_neighbor(x, y, z)
+	var new_aux: int = 1 if powered else 0
+	if aux_data[i] != new_aux:
+		aux_data[i] = new_aux
+		_dirty = true
+	if not powered and (_tick_counter % 10) == 0:
+		_energize_neighbors(x, y, z, false)
+
+
+func _step_delay(x: int, y: int, z: int, i: int) -> void:
+	var v: int = aux_data[i]
+	if v == 2:
+		_energize_neighbors(x, y, z, true)
+	aux_data[i] = maxi(0, v - 1)
+	_dirty = true
+
+
+func _step_note_block(i: int) -> void:
+	var v: int = aux_data[i]
+	var note: int = v & 7
+	if v >= 17:
+		aux_data[i] = v - 8 if v - 8 >= 16 else note
+	else:
+		aux_data[i] = note
+	_dirty = true
+
+
+func _step_switch(x: int, y: int, z: int, i: int) -> void:
+	var st: int = aux_data[i]
+	if st >= 5:
+		_energize_neighbors(x, y, z, false)
+	aux_data[i] = maxi(1, st - 1)
+	_dirty = true
+
+
+func _step_led(x: int, y: int, z: int, i: int) -> void:
+	var power: int = aux_data[i]
+	if power >= 5:
+		for offset in NEIGHBORS_6:
+			var nx: int = x + offset.x
+			var ny: int = y + offset.y
+			var nz: int = z + offset.z
+			if not _in_bounds(nx, ny, nz):
+				continue
+			var ni: int = _idx(nx, ny, nz)
+			if grid[ni] == Elements.LED and aux_data[ni] < power - 1:
+				aux_data[ni] = power
+				_updated[ni] = 1
+				_dirty = true
+				if night_mode:
+					record_mission("night_leds", 1)
+	aux_data[i] = maxi(0, power - 1)
+	_dirty = true
+
+
+func _step_metal(x: int, y: int, z: int, i: int) -> void:
+	var charge: int = aux_data[i]
+	if charge >= 5:
+		_energize_neighbors(x, y, z, true)
+	aux_data[i] = charge - 1
+	_dirty = true
+
+
+func _has_powered_neighbor(x: int, y: int, z: int) -> bool:
+	for offset in NEIGHBORS_6:
+		var nx: int = x + offset.x
+		var ny: int = y + offset.y
+		var nz: int = z + offset.z
+		if not _in_bounds(nx, ny, nz):
+			continue
+		var ni: int = _idx(nx, ny, nz)
+		var nmat: int = grid[ni]
+		if nmat == Elements.BATTERY or nmat == Elements.SPARK: return true
+		if nmat == Elements.METAL and aux_data[ni] >= 3: return true
+		if nmat == Elements.SWITCH and aux_data[ni] >= 3: return true
+		if nmat == Elements.DELAY and aux_data[ni] == 2: return true
+	return false
+
+
+# --- FÍSICA NUCLEAR, LÁSER Y ELEMENTOS BASE ---
 
 func _step_plutonium(x: int, y: int, z: int, i: int) -> void:
-	# Emisión espontánea suave de neutrones + calor residual
 	if randf() < 0.015:
 		var d: int = randi() % 6
 		var off: Vector3i = Elements.DIR_6[d]
@@ -1816,19 +2284,15 @@ func _step_neutron(x: int, y: int, z: int, i: int) -> void:
 		_move_cell(i, ni, ny)
 		return
 	if nmat == Elements.GRAPHITE:
-		# El grafito absorbe neutrones (barras de control!)
 		temp[ni] = minf(temp[ni] + 15.0, 2600.0)
 		grid[i] = Elements.EMPTY
 		life[i] = 0
 		_dirty = true
 		return
 	if nmat == Elements.PLUTONIUM:
-		# ¡FISIÓN NUCLEAR!
 		temp[ni] = minf(temp[ni] + 720.0, 3000.0)
 		record_mission("nuclear_fission", 1)
-		if _sfx != null:
-			_sfx.play("pop")
-		# Emitir 2 neutrones nuevos + fuego
+		if _sfx != null: _sfx.play("pop")
 		var spawned: int = 0
 		for k in range(6):
 			var rd: int = (d + k + 1) % 6
@@ -1840,27 +2304,23 @@ func _step_neutron(x: int, y: int, z: int, i: int) -> void:
 				set_voxel(sx, sy, sz, Elements.NEUTRON if spawned < 2 else Elements.FIRE, rd)
 				_updated[_idx(sx, sy, sz)] = 1
 				spawned += 1
-				if spawned >= 3:
-					break
+				if spawned >= 3: break
 		grid[i] = Elements.EMPTY
 		life[i] = 0
 		_dirty = true
 		return
 	if nmat == Elements.WATER:
-		# Modera y calienta el agua (como un reactor de agua a presión!)
 		temp[ni] = minf(temp[ni] + 45.0, 400.0)
 		aux_data[i] = randi() % 6
 		_dirty = true
 		return
 	if nmat == Elements.GLASS:
-		# Atraviesa vidrio
 		var gx: int = nx + off.x
 		var gy: int = ny + off.y
 		var gz: int = nz + off.z
 		if _in_bounds(gx, gy, gz) and grid[_idx(gx, gy, gz)] == Elements.EMPTY:
 			_move_cell(i, _idx(gx, gy, gz), gy)
 			return
-	# Rebote aleatorio en otros materiales
 	aux_data[i] = randi() % 6
 
 
@@ -1878,22 +2338,20 @@ func _step_laser(x: int, y: int, z: int, i: int) -> void:
 
 
 func _reflect_photon_dir(d: int, mirror_mode: int) -> int:
-	if mirror_mode == 2:
-		return 2 if d != 2 else 0 # Refleja hacia +Y (arriba)
+	if mirror_mode == 2: return 2 if d != 2 else 0
 	if mirror_mode == 1:
 		match d:
-			0: return 5 # +X -> -Z
-			5: return 0 # -Z -> +X
-			1: return 4 # -X -> +Z
-			4: return 1 # +Z -> -X
+			0: return 5
+			5: return 0
+			1: return 4
+			4: return 1
 			2: return 0
 			3: return 1
-	# Modo 0 (por defecto): +X <-> +Z, -X <-> -Z
 	match d:
-		0: return 4 # +X -> +Z
-		4: return 0 # +Z -> +X
-		1: return 5 # -X -> -Z
-		5: return 1 # -Z -> -X
+		0: return 4
+		4: return 0
+		1: return 5
+		5: return 1
 		2: return 4
 		3: return 5
 	return d
@@ -1911,7 +2369,6 @@ func _step_photon(x: int, y: int, z: int, i: int) -> void:
 	var cy: int = y
 	var cz: int = z
 	var ci: int = i
-	# El fotón avanza hasta 2 celdas por tick para sentirse como un rayo láser rápido
 	for _hop in range(2):
 		var d: int = aux_data[ci] % 6
 		var off: Vector3i = Elements.DIR_6[d]
@@ -1927,40 +2384,26 @@ func _step_photon(x: int, y: int, z: int, i: int) -> void:
 		var nmat: int = grid[ni]
 		if nmat == Elements.EMPTY:
 			_move_cell(ci, ni, ny)
-			cx = nx
-			cy = ny
-			cz = nz
-			ci = ni
+			cx = nx; cy = ny; cz = nz; ci = ni
 			continue
 		if nmat == Elements.GLASS:
-			var gx: int = nx + off.x
-			var gy: int = ny + off.y
-			var gz: int = nz + off.z
+			var gx: int = nx + off.x; var gy: int = ny + off.y; var gz: int = nz + off.z
 			if _in_bounds(gx, gy, gz) and grid[_idx(gx, gy, gz)] == Elements.EMPTY:
 				var gi: int = _idx(gx, gy, gz)
 				_move_cell(ci, gi, gy)
-				cx = gx
-				cy = gy
-				cz = gz
-				ci = gi
+				cx = gx; cy = gy; cz = gz; ci = gi
 				continue
 		if nmat == Elements.MIRROR:
 			var new_d: int = _reflect_photon_dir(d, aux_data[ni])
 			aux_data[ci] = new_d
 			var roff: Vector3i = Elements.DIR_6[new_d]
-			var rx: int = cx + roff.x
-			var ry: int = cy + roff.y
-			var rz: int = cz + roff.z
+			var rx: int = cx + roff.x; var ry: int = cy + roff.y; var rz: int = cz + roff.z
 			record_mission("laser_mirror", 1)
 			if _in_bounds(rx, ry, rz) and grid[_idx(rx, ry, rz)] == Elements.EMPTY:
 				var ri: int = _idx(rx, ry, rz)
 				_move_cell(ci, ri, ry)
-				cx = rx
-				cy = ry
-				cz = rz
-				ci = ri
+				cx = rx; cy = ry; cz = rz; ci = ri
 			return
-		# Impacto: transfiere calor concentrado al objetivo!
 		temp[ni] = minf(temp[ni] + 280.0, 3000.0)
 		_mark_layer_near(ny)
 		grid[ci] = Elements.EMPTY
@@ -1969,218 +2412,77 @@ func _step_photon(x: int, y: int, z: int, i: int) -> void:
 		return
 
 
-# --- ELECTRÓNICA (BATERÍA, INTERRUPTOR, LED, METAL) ---
-
-func _step_battery(x: int, y: int, z: int) -> void:
-	if (_tick_counter % 4) != 0:
-		return
-	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
-		var ni: int = _idx(nx, ny, nz)
-		var nmat: int = grid[ni]
-		if nmat == Elements.METAL and aux_data[ni] == 0:
-			aux_data[ni] = 5
-			_updated[ni] = 1
-			_dirty = true
-		elif nmat == Elements.SWITCH and aux_data[ni] == 1:
-			aux_data[ni] = 5
-			_updated[ni] = 1
-			_dirty = true
-		elif nmat == Elements.LED:
-			aux_data[ni] = 6
-			_updated[ni] = 1
-			_dirty = true
-			if night_mode:
-				record_mission("night_leds", 1)
-
-
-func _step_switch(x: int, y: int, z: int, i: int) -> void:
-	var st: int = aux_data[i]
-	if st >= 5:
-		for offset in NEIGHBORS_6:
-			var nx: int = x + offset.x
-			var ny: int = y + offset.y
-			var nz: int = z + offset.z
-			if not _in_bounds(nx, ny, nz):
-				continue
-			var ni: int = _idx(nx, ny, nz)
-			var nmat: int = grid[ni]
-			if nmat == Elements.METAL and aux_data[ni] == 0:
-				aux_data[ni] = 5
-				_updated[ni] = 1
-				_dirty = true
-			elif nmat == Elements.SWITCH and aux_data[ni] == 1:
-				aux_data[ni] = 5
-				_updated[ni] = 1
-				_dirty = true
-			elif nmat == Elements.LED:
-				aux_data[ni] = 6
-				_updated[ni] = 1
-				_dirty = true
-				if night_mode:
-					record_mission("night_leds", 1)
-	# Decae hasta 1 (encendido listo), nunca se apaga solo
-	aux_data[i] = maxi(1, st - 1)
-	_dirty = true
-
-
-func _step_led(x: int, y: int, z: int, i: int) -> void:
-	var power: int = aux_data[i]
-	if power >= 5:
-		for offset in NEIGHBORS_6:
-			var nx: int = x + offset.x
-			var ny: int = y + offset.y
-			var nz: int = z + offset.z
-			if not _in_bounds(nx, ny, nz):
-				continue
-			var ni: int = _idx(nx, ny, nz)
-			if grid[ni] == Elements.LED and aux_data[ni] < power - 1:
-				aux_data[ni] = power
-				_updated[ni] = 1
-				_dirty = true
-				if night_mode:
-					record_mission("night_leds", 1)
-	aux_data[i] = maxi(0, power - 1)
-	_dirty = true
-
-
-func _has_powered_neighbor(x: int, y: int, z: int) -> bool:
-	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
-		var ni: int = _idx(nx, ny, nz)
-		var nmat: int = grid[ni]
-		if nmat == Elements.BATTERY or nmat == Elements.SPARK:
-			return true
-		if nmat == Elements.METAL and aux_data[ni] >= 3:
-			return true
-		if nmat == Elements.SWITCH and aux_data[ni] >= 3:
-			return true
-	return false
-
-
 func _is_mobile_material(mat: int) -> bool:
 	return (
-		mat == Elements.SAND or mat == Elements.WATER or mat == Elements.OIL
+		mat == Elements.SAND or mat == Elements.SNOW or mat == Elements.WATER or mat == Elements.OIL
 		or mat == Elements.LAVA or mat == Elements.ACID or mat == Elements.GUNPOWDER
 		or mat == Elements.NITROGEN or mat == Elements.IRON_DUST or mat == Elements.PLUTONIUM
-		or mat == Elements.FIRE or mat == Elements.SMOKE or mat == Elements.SPARK
+		or mat == Elements.CURE or mat == Elements.FIRE or mat == Elements.SMOKE or mat == Elements.SPARK
 	)
 
 
 func _step_gpump(x: int, y: int, z: int, i: int) -> void:
 	var mode: int = aux_data[i]
-	# Modo 3 = Elevador activable solo por corriente eléctrica!
 	if mode == 3 and not _has_powered_neighbor(x, y, z):
 		return
-
 	if mode == 1 or mode == 3:
 		for dy in range(11, 0, -1):
 			var py: int = y + dy
-			if py >= size_y - 1:
-				continue
+			if py >= size_y - 1: continue
 			for dx in range(-1, 2):
 				for dz in range(-1, 2):
-					var px: int = x + dx
-					var pz: int = z + dz
-					if not _in_bounds(px, py, pz):
-						continue
+					var px: int = x + dx; var pz: int = z + dz
+					if not _in_bounds(px, py, pz): continue
 					var pi: int = _idx(px, py, pz)
-					if _updated[pi] != 0:
-						continue
+					if _updated[pi] != 0: continue
 					if _is_mobile_material(grid[pi]):
 						var ti: int = _idx(px, py + 1, pz)
 						if grid[ti] == Elements.EMPTY:
 							_move_cell(pi, ti, py + 1)
 							record_mission("gravity_lift", 1)
 		return
-
 	var radius: int = 6
 	for _sample in range(72):
-		var dx: int = randi_range(-radius, radius)
-		var dy: int = randi_range(-radius, radius)
-		var dz: int = randi_range(-radius, radius)
-		if dx == 0 and dy == 0 and dz == 0:
-			continue
-		if dx * dx + dy * dy + dz * dz > radius * radius:
-			continue
-		var px: int = x + dx
-		var py: int = y + dy
-		var pz: int = z + dz
-		if not _in_bounds(px, py, pz):
-			continue
+		var dx: int = randi_range(-radius, radius); var dy: int = randi_range(-radius, radius); var dz: int = randi_range(-radius, radius)
+		if (dx == 0 and dy == 0 and dz == 0) or dx * dx + dy * dy + dz * dz > radius * radius: continue
+		var px: int = x + dx; var py: int = y + dy; var pz: int = z + dz
+		if not _in_bounds(px, py, pz): continue
 		var pi: int = _idx(px, py, pz)
-		if _updated[pi] != 0 or not _is_mobile_material(grid[pi]):
-			continue
-
-		var step_x: int = signi(dx) if mode == 2 else -signi(dx)
-		var step_y: int = signi(dy) if mode == 2 else -signi(dy)
-		var step_z: int = signi(dz) if mode == 2 else -signi(dz)
-		var tx: int = px + step_x
-		var ty: int = py + step_y
-		var tz: int = pz + step_z
-		if _in_bounds(tx, ty, tz):
-			var ti: int = _idx(tx, ty, tz)
-			if grid[ti] == Elements.EMPTY:
-				_move_cell(pi, ti, ty)
-				record_mission("gravity_lift", 1)
+		if _updated[pi] != 0 or not _is_mobile_material(grid[pi]): continue
+		var tx: int = px + (signi(dx) if mode == 2 else -signi(dx))
+		var ty: int = py + (signi(dy) if mode == 2 else -signi(dy))
+		var tz: int = pz + (signi(dz) if mode == 2 else -signi(dz))
+		if _in_bounds(tx, ty, tz) and grid[_idx(tx, ty, tz)] == Elements.EMPTY:
+			_move_cell(pi, _idx(tx, ty, tz), ty)
+			record_mission("gravity_lift", 1)
 
 
 func _step_magnet(x: int, y: int, z: int, i: int) -> void:
 	var repel: bool = aux_data[i] == 1
 	var radius: int = 8
-
 	for dy in range(-radius, radius + 1):
-		if dy == 0:
-			continue
+		if dy == 0: continue
 		var py: int = y + dy
-		if py < 0 or py >= size_y:
-			continue
+		if py < 0 or py >= size_y: continue
 		var pi: int = _idx(x, py, z)
 		if _updated[pi] == 0 and Elements.is_magnetic(grid[pi]):
-			var sy: int = signi(dy) if repel else -signi(dy)
-			var ty: int = py + sy
-			if ty >= 0 and ty < size_y:
-				var ti: int = _idx(x, ty, z)
-				if grid[ti] == Elements.EMPTY:
-					_move_cell(pi, ti, ty)
-					record_mission("magnet_lord", 1)
-
-	for _sample in range(84):
-		var dx: int = randi_range(-radius, radius)
-		var dy: int = randi_range(-radius, radius)
-		var dz: int = randi_range(-radius, radius)
-		if dx == 0 and dy == 0 and dz == 0:
-			continue
-		if dx * dx + dy * dy + dz * dz > radius * radius:
-			continue
-		var px: int = x + dx
-		var py: int = y + dy
-		var pz: int = z + dz
-		if not _in_bounds(px, py, pz):
-			continue
-		var pi: int = _idx(px, py, pz)
-		if _updated[pi] != 0 or not Elements.is_magnetic(grid[pi]):
-			continue
-
-		var sx: int = signi(dx) if repel else -signi(dx)
-		var sy: int = signi(dy) if repel else -signi(dy)
-		var sz: int = signi(dz) if repel else -signi(dz)
-		var tx: int = px + sx
-		var ty: int = py + sy
-		var tz: int = pz + sz
-		if _in_bounds(tx, ty, tz):
-			var ti: int = _idx(tx, ty, tz)
-			if grid[ti] == Elements.EMPTY:
-				_move_cell(pi, ti, ty)
+			var ty: int = py + (signi(dy) if repel else -signi(dy))
+			if ty >= 0 and ty < size_y and grid[_idx(x, ty, z)] == Elements.EMPTY:
+				_move_cell(pi, _idx(x, ty, z), ty)
 				record_mission("magnet_lord", 1)
+	for _sample in range(84):
+		var dx: int = randi_range(-radius, radius); var dy: int = randi_range(-radius, radius); var dz: int = randi_range(-radius, radius)
+		if (dx == 0 and dy == 0 and dz == 0) or dx * dx + dy * dy + dz * dz > radius * radius: continue
+		var px: int = x + dx; var py: int = y + dy; var pz: int = z + dz
+		if not _in_bounds(px, py, pz): continue
+		var pi: int = _idx(px, py, pz)
+		if _updated[pi] != 0 or not Elements.is_magnetic(grid[pi]): continue
+		var tx: int = px + (signi(dx) if repel else -signi(dx))
+		var ty: int = py + (signi(dy) if repel else -signi(dy))
+		var tz: int = pz + (signi(dz) if repel else -signi(dz))
+		if _in_bounds(tx, ty, tz) and grid[_idx(tx, ty, tz)] == Elements.EMPTY:
+			_move_cell(pi, _idx(tx, ty, tz), ty)
+			record_mission("magnet_lord", 1)
 
 
 func _queue_explosion(pos: Vector3i, radius: int) -> void:
@@ -2194,73 +2496,48 @@ func _detonate_at(center: Vector3i, radius: int) -> void:
 		for dz in range(-radius, radius + 1):
 			for dx in range(-radius, radius + 1):
 				var dist_sq: int = dx * dx + dy * dy + dz * dz
-				if dist_sq > r_sq:
-					continue
-				var px: int = center.x + dx
-				var py: int = center.y + dy
-				var pz: int = center.z + dz
-				if not _in_bounds(px, py, pz):
-					continue
+				if dist_sq > r_sq: continue
+				var px: int = center.x + dx; var py: int = center.y + dy; var pz: int = center.z + dz
+				if not _in_bounds(px, py, pz): continue
 				var pi: int = _idx(px, py, pz)
 				var mat: int = grid[pi]
 				if mat == Elements.CLONE or mat == Elements.VOID or mat == Elements.GPUMP or mat == Elements.MAGNET:
 					continue
 				if (mat == Elements.TNT or mat == Elements.GUNPOWDER) and not (dx == 0 and dy == 0 and dz == 0):
-					grid[pi] = Elements.FIRE
-					life[pi] = randi_range(10, 22)
-					aux_data[pi] = 0
-					temp[pi] = 950.0
-					_updated[pi] = 1
+					grid[pi] = Elements.FIRE; life[pi] = randi_range(10, 22); aux_data[pi] = 0; temp[pi] = 950.0; _updated[pi] = 1
 					_queue_explosion(Vector3i(px, py, pz), 4 if mat == Elements.TNT else 2)
 					continue
 				if dist_sq >= r_sq - 4 and randf() < 0.55:
 					grid[pi] = Elements.FIRE if randf() < 0.65 else Elements.SMOKE
-					life[pi] = randi_range(12, 32)
-					color_seed[pi] = randi() & 0xFF
-					aux_data[pi] = 0
+					life[pi] = randi_range(12, 32); color_seed[pi] = randi() & 0xFF; aux_data[pi] = 0
 					temp[pi] = 850.0 if grid[pi] == Elements.FIRE else 260.0
 				else:
-					grid[pi] = Elements.EMPTY
-					life[pi] = 0
-					aux_data[pi] = 0
-					temp[pi] = Elements.AMBIENT_TEMP
+					grid[pi] = Elements.EMPTY; life[pi] = 0; aux_data[pi] = 0; temp[pi] = Elements.AMBIENT_TEMP
 				_updated[pi] = 1
 				_mark_layer_near(py)
 	_dirty = true
 
 
 func _step_powder(x: int, y: int, z: int, i: int) -> void:
-	if gravity_dir == 0:
-		return
+	if gravity_dir == 0: return
 	var ny: int = y + gravity_dir
-	if ny < 0 or ny >= size_y:
-		return
-
+	if ny < 0 or ny >= size_y: return
 	var below_i: int = _idx(x, ny, z)
 	var below_mat: int = grid[below_i]
 	if below_mat == Elements.EMPTY:
 		_move_cell(i, below_i, ny)
 		return
 	if below_mat == Elements.WATER or below_mat == Elements.OIL or below_mat == Elements.SMOKE or below_mat == Elements.LAVA:
-		_swap_cells(i, below_i)
-		_mark_layer_near(ny)
-		return
-
+		_swap_cells(i, below_i); _mark_layer_near(ny); return
 	var start: int = randi() % DIAGONAL_DIRS.size()
 	for k in range(DIAGONAL_DIRS.size()):
 		var dir: Vector2i = DIAGONAL_DIRS[(start + k) % DIAGONAL_DIRS.size()]
-		var nx: int = x + dir.x
-		var nz: int = z + dir.y
+		var nx: int = x + dir.x; var nz: int = z + dir.y
 		if _in_bounds(nx, ny, nz):
 			var ni: int = _idx(nx, ny, nz)
 			var nmat: int = grid[ni]
-			if nmat == Elements.EMPTY:
-				_move_cell(i, ni, ny)
-				return
-			if nmat == Elements.WATER or nmat == Elements.OIL:
-				_swap_cells(i, ni)
-				_mark_layer_near(ny)
-				return
+			if nmat == Elements.EMPTY: _move_cell(i, ni, ny); return
+			if nmat == Elements.WATER or nmat == Elements.OIL: _swap_cells(i, ni); _mark_layer_near(ny); return
 
 
 func _step_water(x: int, y: int, z: int, i: int) -> void:
@@ -2269,34 +2546,20 @@ func _step_water(x: int, y: int, z: int, i: int) -> void:
 		if ny >= 0 and ny < size_y:
 			var below_i: int = _idx(x, ny, z)
 			var below_mat: int = grid[below_i]
-			if below_mat == Elements.EMPTY:
-				_move_cell(i, below_i, ny)
-				return
-			if below_mat == Elements.OIL:
-				_swap_cells(i, below_i)
-				_mark_layer_near(ny)
-				return
+			if below_mat == Elements.EMPTY: _move_cell(i, below_i, ny); return
+			if below_mat == Elements.OIL: _swap_cells(i, below_i); _mark_layer_near(ny); return
 			var d_start: int = randi() % HORIZONTAL_DIRS.size()
 			for k in range(HORIZONTAL_DIRS.size()):
 				var dir: Vector2i = HORIZONTAL_DIRS[(d_start + k) % HORIZONTAL_DIRS.size()]
-				var nx: int = x + dir.x
-				var nz: int = z + dir.y
-				if _in_bounds(nx, ny, nz):
-					var ni: int = _idx(nx, ny, nz)
-					if grid[ni] == Elements.EMPTY:
-						_move_cell(i, ni, ny)
-						return
-
+				var nx: int = x + dir.x; var nz: int = z + dir.y
+				if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.EMPTY:
+					_move_cell(i, _idx(nx, ny, nz), ny); return
 	var h_start: int = randi() % HORIZONTAL_DIRS.size()
 	for k in range(HORIZONTAL_DIRS.size()):
 		var dir: Vector2i = HORIZONTAL_DIRS[(h_start + k) % HORIZONTAL_DIRS.size()]
-		var nx: int = x + dir.x
-		var nz: int = z + dir.y
-		if _in_bounds(nx, y, nz):
-			var ni: int = _idx(nx, y, nz)
-			if grid[ni] == Elements.EMPTY:
-				_move_cell(i, ni, y)
-				return
+		var nx: int = x + dir.x; var nz: int = z + dir.y
+		if _in_bounds(nx, y, nz) and grid[_idx(nx, y, nz)] == Elements.EMPTY:
+			_move_cell(i, _idx(nx, y, nz), y); return
 
 
 func _step_oil(x: int, y: int, z: int, i: int) -> void:
@@ -2304,184 +2567,100 @@ func _step_oil(x: int, y: int, z: int, i: int) -> void:
 		var ny: int = y + gravity_dir
 		if ny >= 0 and ny < size_y:
 			var below_i: int = _idx(x, ny, z)
-			if grid[below_i] == Elements.EMPTY:
-				_move_cell(i, below_i, ny)
-				return
+			if grid[below_i] == Elements.EMPTY: _move_cell(i, below_i, ny); return
 			var d_start: int = randi() % HORIZONTAL_DIRS.size()
 			for k in range(HORIZONTAL_DIRS.size()):
 				var dir: Vector2i = HORIZONTAL_DIRS[(d_start + k) % HORIZONTAL_DIRS.size()]
-				var nx: int = x + dir.x
-				var nz: int = z + dir.y
-				if _in_bounds(nx, ny, nz):
-					var ni: int = _idx(nx, ny, nz)
-					if grid[ni] == Elements.EMPTY:
-						_move_cell(i, ni, ny)
-						return
-
+				var nx: int = x + dir.x; var nz: int = z + dir.y
+				if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.EMPTY:
+					_move_cell(i, _idx(nx, ny, nz), ny); return
 	var h_start: int = randi() % HORIZONTAL_DIRS.size()
 	for k in range(HORIZONTAL_DIRS.size()):
 		var dir: Vector2i = HORIZONTAL_DIRS[(h_start + k) % HORIZONTAL_DIRS.size()]
-		var nx: int = x + dir.x
-		var nz: int = z + dir.y
-		if _in_bounds(nx, y, nz):
-			var ni: int = _idx(nx, y, nz)
-			if grid[ni] == Elements.EMPTY:
-				_move_cell(i, ni, y)
-				return
+		var nx: int = x + dir.x; var nz: int = z + dir.y
+		if _in_bounds(nx, y, nz) and grid[_idx(nx, y, nz)] == Elements.EMPTY:
+			_move_cell(i, _idx(nx, y, nz), y); return
 
 
 func _step_lava(x: int, y: int, z: int, i: int) -> void:
-	if randf() < 0.12:
-		color_seed[i] = randi() & 0xFF
-		_dirty = true
-
+	if randf() < 0.12: color_seed[i] = randi() & 0xFF; _dirty = true
 	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
+		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+		if not _in_bounds(nx, ny, nz): continue
 		var ni: int = _idx(nx, ny, nz)
 		var nmat: int = grid[ni]
 		if nmat == Elements.WATER:
-			grid[i] = Elements.STONE
-			temp[i] = 350.0
-			color_seed[i] = randi() & 0xFF
-			grid[ni] = Elements.SMOKE
-			life[ni] = randi_range(24, 48)
-			temp[ni] = 160.0
-			_updated[i] = 1
-			_updated[ni] = 1
-			_dirty = true
-			if _sfx != null:
-				_sfx.play("sizzle")
+			grid[i] = Elements.STONE; temp[i] = 350.0; color_seed[i] = randi() & 0xFF
+			grid[ni] = Elements.SMOKE; life[ni] = randi_range(24, 48); temp[ni] = 160.0
+			_updated[i] = 1; _updated[ni] = 1; _dirty = true
+			if _sfx != null: _sfx.play("sizzle")
 			return
-		elif nmat == Elements.ICE:
-			grid[ni] = Elements.WATER
-			temp[ni] = 45.0
-			color_seed[ni] = randi() & 0xFF
-			_updated[ni] = 1
-			_dirty = true
+		elif nmat == Elements.ICE or nmat == Elements.SNOW:
+			grid[ni] = Elements.WATER; temp[ni] = 45.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
 		elif Elements.is_explosive(nmat):
-			grid[ni] = Elements.FIRE
-			life[ni] = 12
-			temp[ni] = 950.0
-			_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2)
-			_updated[ni] = 1
+			grid[ni] = Elements.FIRE; life[ni] = 12; temp[ni] = 950.0
+			_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2); _updated[ni] = 1
 		elif Elements.is_flammable(nmat) and randf() < (0.45 if nmat == Elements.OIL else 0.18):
-			grid[ni] = Elements.FIRE
-			life[ni] = randi_range(16, 36)
-			temp[ni] = 850.0
-			color_seed[ni] = randi() & 0xFF
-			_updated[ni] = 1
-			_dirty = true
-
+			grid[ni] = Elements.FIRE; life[ni] = randi_range(16, 36); temp[ni] = 850.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
 	if gravity_dir != 0:
 		var ny: int = y + gravity_dir
 		if ny >= 0 and ny < size_y:
-			var below_i: int = _idx(x, ny, z)
-			if grid[below_i] == Elements.EMPTY:
-				_move_cell(i, below_i, ny)
-				return
+			if grid[_idx(x, ny, z)] == Elements.EMPTY: _move_cell(i, _idx(x, ny, z), ny); return
 			if randf() < 0.45:
 				var d_start: int = randi() % HORIZONTAL_DIRS.size()
 				for k in range(HORIZONTAL_DIRS.size()):
 					var dir: Vector2i = HORIZONTAL_DIRS[(d_start + k) % HORIZONTAL_DIRS.size()]
-					var nx: int = x + dir.x
-					var nz: int = z + dir.y
-					if _in_bounds(nx, ny, nz):
-						var ni: int = _idx(nx, ny, nz)
-						if grid[ni] == Elements.EMPTY:
-							_move_cell(i, ni, ny)
-							return
-
+					var nx: int = x + dir.x; var nz: int = z + dir.y
+					if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.EMPTY:
+						_move_cell(i, _idx(nx, ny, nz), ny); return
 	if randf() < 0.25:
 		var h_start: int = randi() % HORIZONTAL_DIRS.size()
 		for k in range(HORIZONTAL_DIRS.size()):
 			var dir: Vector2i = HORIZONTAL_DIRS[(h_start + k) % HORIZONTAL_DIRS.size()]
-			var nx: int = x + dir.x
-			var nz: int = z + dir.y
-			if _in_bounds(nx, y, nz):
-				var ni: int = _idx(nx, y, nz)
-				if grid[ni] == Elements.EMPTY:
-					_move_cell(i, ni, y)
-					return
+			var nx: int = x + dir.x; var nz: int = z + dir.y
+			if _in_bounds(nx, y, nz) and grid[_idx(nx, y, nz)] == Elements.EMPTY:
+				_move_cell(i, _idx(nx, y, nz), y); return
 
 
 func _step_acid(x: int, y: int, z: int, i: int) -> void:
 	var start_n: int = randi() % NEIGHBORS_6.size()
 	for k in range(NEIGHBORS_6.size()):
 		var offset: Vector3i = NEIGHBORS_6[(start_n + k) % NEIGHBORS_6.size()]
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
+		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+		if not _in_bounds(nx, ny, nz): continue
 		var ni: int = _idx(nx, ny, nz)
 		var nmat: int = grid[ni]
 		if nmat != Elements.EMPTY and not Elements.is_acid_proof(nmat):
 			if randf() < 0.30:
 				grid[ni] = Elements.SMOKE if randf() < 0.45 else Elements.EMPTY
 				life[ni] = randi_range(16, 36) if grid[ni] == Elements.SMOKE else 0
-				aux_data[ni] = 0
-				temp[ni] = 75.0 if grid[ni] == Elements.SMOKE else Elements.AMBIENT_TEMP
-				_updated[ni] = 1
-				if randf() < 0.65:
-					grid[i] = Elements.EMPTY
-					life[i] = 0
-					temp[i] = Elements.AMBIENT_TEMP
-				_updated[i] = 1
-				_dirty = true
-				if _sfx != null:
-					_sfx.play("sizzle")
+				aux_data[ni] = 0; temp[ni] = 75.0 if grid[ni] == Elements.SMOKE else Elements.AMBIENT_TEMP; _updated[ni] = 1
+				if randf() < 0.65: grid[i] = Elements.EMPTY; life[i] = 0; temp[i] = Elements.AMBIENT_TEMP
+				_updated[i] = 1; _dirty = true
+				if _sfx != null: _sfx.play("sizzle")
 				return
-
 	_step_oil(x, y, z, i)
 
 
 func _step_nitrogen(x: int, y: int, z: int, i: int) -> void:
 	if life[i] <= 1:
-		grid[i] = Elements.SMOKE
-		life[i] = randi_range(16, 32)
-		temp[i] = -60.0
-		_dirty = true
-		return
+		grid[i] = Elements.SMOKE; life[i] = randi_range(16, 32); temp[i] = -60.0; _dirty = true; return
 	life[i] -= 1
-
 	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
+		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+		if not _in_bounds(nx, ny, nz): continue
 		var ni: int = _idx(nx, ny, nz)
 		var nmat: int = grid[ni]
 		if nmat == Elements.WATER:
-			grid[ni] = Elements.ICE
-			temp[ni] = -40.0
-			color_seed[ni] = randi() & 0xFF
-			_updated[ni] = 1
-			_dirty = true
+			grid[ni] = Elements.ICE; temp[ni] = -40.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1; _dirty = true
 			record_mission("cryo_master", 1)
 		elif nmat == Elements.LAVA:
-			grid[ni] = Elements.STONE
-			temp[ni] = 120.0
-			color_seed[ni] = randi() & 0xFF
-			grid[i] = Elements.SMOKE
-			life[i] = randi_range(20, 40)
-			_updated[i] = 1
-			_updated[ni] = 1
-			_dirty = true
-			if _sfx != null:
-				_sfx.play("sizzle")
+			grid[ni] = Elements.STONE; temp[ni] = 120.0; color_seed[ni] = randi() & 0xFF
+			grid[i] = Elements.SMOKE; life[i] = randi_range(20, 40); _updated[i] = 1; _updated[ni] = 1; _dirty = true
+			if _sfx != null: _sfx.play("sizzle")
 			return
 		elif nmat == Elements.FIRE:
-			grid[ni] = Elements.SMOKE
-			life[ni] = randi_range(14, 28)
-			temp[ni] = 40.0
-			_updated[ni] = 1
-			_dirty = true
-
+			grid[ni] = Elements.SMOKE; life[ni] = randi_range(14, 28); temp[ni] = 40.0; _updated[ni] = 1; _dirty = true
 	_step_oil(x, y, z, i)
 
 
@@ -2489,158 +2668,41 @@ func _step_clone(x: int, y: int, z: int, i: int) -> void:
 	var stored: int = aux_data[i]
 	if stored == Elements.EMPTY:
 		for offset in NEIGHBORS_6:
-			var nx: int = x + offset.x
-			var ny: int = y + offset.y
-			var nz: int = z + offset.z
-			if not _in_bounds(nx, ny, nz):
-				continue
+			var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+			if not _in_bounds(nx, ny, nz): continue
 			var nmat: int = grid[_idx(nx, ny, nz)]
 			if nmat != Elements.EMPTY and nmat != Elements.CLONE and nmat != Elements.VOID and nmat != Elements.GPUMP and nmat != Elements.MAGNET:
-				aux_data[i] = nmat
-				_dirty = true
-				return
+				aux_data[i] = nmat; _dirty = true; return
 		return
-
-	if randf() > 0.35:
-		return
+	if randf() > 0.35: return
 	var start: int = randi() % NEIGHBORS_6.size()
 	for k in range(NEIGHBORS_6.size()):
 		var offset: Vector3i = NEIGHBORS_6[(start + k) % NEIGHBORS_6.size()]
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
-		var ni: int = _idx(nx, ny, nz)
-		if grid[ni] == Elements.EMPTY:
-			set_voxel(nx, ny, nz, stored)
-			_updated[ni] = 1
-			return
+		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+		if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.EMPTY:
+			set_voxel(nx, ny, nz, stored); _updated[_idx(nx, ny, nz)] = 1; return
 
 
 func _step_void(x: int, y: int, z: int) -> void:
 	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
+		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+		if not _in_bounds(nx, ny, nz): continue
 		var ni: int = _idx(nx, ny, nz)
 		var nmat: int = grid[ni]
 		if nmat != Elements.EMPTY and nmat != Elements.VOID and nmat != Elements.CLONE and nmat != Elements.GPUMP and nmat != Elements.MAGNET:
-			grid[ni] = Elements.EMPTY
-			life[ni] = 0
-			aux_data[ni] = 0
-			temp[ni] = Elements.AMBIENT_TEMP
-			_updated[ni] = 1
-			_dirty = true
-
-
-func _step_metal(x: int, y: int, z: int, i: int) -> void:
-	var charge: int = aux_data[i]
-	if charge >= 5:
-		for offset in NEIGHBORS_6:
-			var nx: int = x + offset.x
-			var ny: int = y + offset.y
-			var nz: int = z + offset.z
-			if not _in_bounds(nx, ny, nz):
-				continue
-			var ni: int = _idx(nx, ny, nz)
-			var nmat: int = grid[ni]
-			if nmat == Elements.METAL and aux_data[ni] == 0:
-				aux_data[ni] = 5
-				temp[ni] = maxf(temp[ni], 90.0)
-				_updated[ni] = 1
-				_dirty = true
-			elif nmat == Elements.SWITCH and aux_data[ni] == 1:
-				aux_data[ni] = 5
-				_updated[ni] = 1
-				_dirty = true
-			elif nmat == Elements.LED:
-				aux_data[ni] = 6
-				_updated[ni] = 1
-				_dirty = true
-				if night_mode:
-					record_mission("night_leds", 1)
-			elif Elements.is_explosive(nmat):
-				grid[ni] = Elements.FIRE
-				life[ni] = 12
-				temp[ni] = 950.0
-				_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2)
-				record_mission("electric_boom", 1)
-				_updated[ni] = 1
-			elif Elements.is_flammable(nmat) and randf() < 0.35:
-				grid[ni] = Elements.FIRE
-				life[ni] = randi_range(16, 32)
-				temp[ni] = 850.0
-				_updated[ni] = 1
-				_dirty = true
-	aux_data[i] = charge - 1
-	_dirty = true
+			grid[ni] = Elements.EMPTY; life[ni] = 0; aux_data[ni] = 0; temp[ni] = Elements.AMBIENT_TEMP; _updated[ni] = 1; _dirty = true
 
 
 func _step_spark(x: int, y: int, z: int, i: int) -> void:
 	if life[i] <= 1:
-		grid[i] = Elements.EMPTY
-		life[i] = 0
-		temp[i] = Elements.AMBIENT_TEMP
-		_dirty = true
-		return
+		grid[i] = Elements.EMPTY; life[i] = 0; temp[i] = Elements.AMBIENT_TEMP; _dirty = true; return
 	life[i] -= 1
 	color_seed[i] = randi() & 0xFF
 	_dirty = true
-
-	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
-		var ni: int = _idx(nx, ny, nz)
-		var nmat: int = grid[ni]
-		if nmat == Elements.METAL and aux_data[ni] == 0:
-			aux_data[ni] = 5
-			temp[ni] = maxf(temp[ni], 120.0)
-			_updated[ni] = 1
-			grid[i] = Elements.EMPTY
-			life[i] = 0
-			_dirty = true
-			if _sfx != null:
-				_sfx.play("spark")
-			return
-		elif nmat == Elements.SWITCH and aux_data[ni] == 1:
-			aux_data[ni] = 5
-			_updated[ni] = 1
-			grid[i] = Elements.EMPTY
-			life[i] = 0
-			_dirty = true
-			return
-		elif nmat == Elements.LED:
-			aux_data[ni] = 6
-			_updated[ni] = 1
-			grid[i] = Elements.EMPTY
-			life[i] = 0
-			_dirty = true
-			if night_mode:
-				record_mission("night_leds", 1)
-			return
-		elif Elements.is_explosive(nmat):
-			grid[ni] = Elements.FIRE
-			life[ni] = 12
-			temp[ni] = 950.0
-			_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2)
-			_updated[ni] = 1
-			return
-		elif Elements.is_flammable(nmat):
-			grid[ni] = Elements.FIRE
-			life[ni] = randi_range(16, 34)
-			temp[ni] = 850.0
-			_updated[ni] = 1
-			_dirty = true
-
-	var dx: int = randi_range(-1, 1)
-	var dy: int = randi_range(-1, 1)
-	var dz: int = randi_range(-1, 1)
+	if aux_data[i] == 0:
+		# Chispa eléctrica normal (las de fuegos artificiales tienen aux > 0 y no explotan todo)
+		_energize_neighbors(x, y, z, true)
+	var dx: int = randi_range(-1, 1); var dy: int = randi_range(-1, 1); var dz: int = randi_range(-1, 1)
 	if _in_bounds(x + dx, y + dy, z + dz):
 		var ni: int = _idx(x + dx, y + dy, z + dz)
 		if grid[ni] == Elements.EMPTY:
@@ -2648,129 +2710,65 @@ func _step_spark(x: int, y: int, z: int, i: int) -> void:
 
 
 func _step_plant(x: int, y: int, z: int, _i: int) -> void:
-	if randf() > 0.18:
-		return
+	if randf() > 0.18: return
 	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
+		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+		if not _in_bounds(nx, ny, nz): continue
 		var ni: int = _idx(nx, ny, nz)
 		if grid[ni] == Elements.WATER:
-			grid[ni] = Elements.EMPTY
-			temp[ni] = Elements.AMBIENT_TEMP
-			_updated[ni] = 1
+			grid[ni] = Elements.EMPTY; temp[ni] = Elements.AMBIENT_TEMP; _updated[ni] = 1
 			if y < size_y - 1 and grid[_idx(x, y + 1, z)] == Elements.EMPTY and randf() < 0.65:
-				set_voxel(x, y + 1, z, Elements.PLANT)
-				_updated[_idx(x, y + 1, z)] = 1
+				set_voxel(x, y + 1, z, Elements.PLANT); _updated[_idx(x, y + 1, z)] = 1
 			else:
-				set_voxel(nx, ny, nz, Elements.PLANT)
-				_updated[ni] = 1
-			_dirty = true
-			return
+				set_voxel(nx, ny, nz, Elements.PLANT); _updated[ni] = 1
+			_dirty = true; return
 
 
 func _step_fire(x: int, y: int, z: int, i: int) -> void:
 	if life[i] <= 1:
-		if randf() < 0.45:
-			grid[i] = Elements.SMOKE
-			life[i] = randi_range(20, 48)
-			temp[i] = 140.0
-		else:
-			grid[i] = Elements.EMPTY
-			life[i] = 0
-			temp[i] = Elements.AMBIENT_TEMP
-		_dirty = true
-		return
-	life[i] -= 1
-	color_seed[i] = randi() & 0xFF
-	_dirty = true
-
+		if randf() < 0.45: grid[i] = Elements.SMOKE; life[i] = randi_range(20, 48); temp[i] = 140.0
+		else: grid[i] = Elements.EMPTY; life[i] = 0; temp[i] = Elements.AMBIENT_TEMP
+		_dirty = true; return
+	life[i] -= 1; color_seed[i] = randi() & 0xFF; _dirty = true
 	for offset in NEIGHBORS_6:
-		var nx: int = x + offset.x
-		var ny: int = y + offset.y
-		var nz: int = z + offset.z
-		if not _in_bounds(nx, ny, nz):
-			continue
+		var nx: int = x + offset.x; var ny: int = y + offset.y; var nz: int = z + offset.z
+		if not _in_bounds(nx, ny, nz): continue
 		var ni: int = _idx(nx, ny, nz)
 		var nmat: int = grid[ni]
 		if nmat == Elements.WATER:
-			grid[i] = Elements.SMOKE
-			life[i] = randi_range(18, 36)
-			temp[i] = 110.0
-			grid[ni] = Elements.EMPTY
-			life[ni] = 0
-			temp[ni] = Elements.AMBIENT_TEMP
-			_updated[i] = 1
-			_updated[ni] = 1
-			if _sfx != null:
-				_sfx.play("sizzle")
+			grid[i] = Elements.SMOKE; life[i] = randi_range(18, 36); temp[i] = 110.0
+			grid[ni] = Elements.EMPTY; life[ni] = 0; temp[ni] = Elements.AMBIENT_TEMP; _updated[i] = 1; _updated[ni] = 1
+			if _sfx != null: _sfx.play("sizzle")
 			return
-		elif nmat == Elements.ICE and randf() < 0.35:
-			grid[ni] = Elements.WATER
-			temp[ni] = 28.0
-			color_seed[ni] = randi() & 0xFF
-			_updated[ni] = 1
+		elif (nmat == Elements.ICE or nmat == Elements.SNOW) and randf() < 0.35:
+			grid[ni] = Elements.WATER; temp[ni] = 28.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1
 		elif Elements.is_explosive(nmat):
-			grid[ni] = Elements.FIRE
-			life[ni] = 12
-			temp[ni] = 950.0
-			_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2)
-			_updated[ni] = 1
+			grid[ni] = Elements.FIRE; life[ni] = 12; temp[ni] = 950.0
+			_queue_explosion(Vector3i(nx, ny, nz), 4 if nmat == Elements.TNT else 2); _updated[ni] = 1
 		elif Elements.is_flammable(nmat) and randf() < (0.48 if nmat == Elements.OIL else 0.12):
-			grid[ni] = Elements.FIRE
-			life[ni] = randi_range(18, 40)
-			temp[ni] = 850.0
-			color_seed[ni] = randi() & 0xFF
-			_updated[ni] = 1
-
-	var rise_dir: int = 1 if gravity_dir <= 0 else -1
-	var ry: int = y + rise_dir
+			grid[ni] = Elements.FIRE; life[ni] = randi_range(18, 40); temp[ni] = 850.0; color_seed[ni] = randi() & 0xFF; _updated[ni] = 1
+	var ry: int = y + (1 if gravity_dir <= 0 else -1)
 	if ry >= 0 and ry < size_y and randf() < 0.65:
-		var dx: int = randi_range(-1, 1)
-		var dz: int = randi_range(-1, 1)
-		var nx: int = x + dx
-		var nz: int = z + dz
-		if _in_bounds(nx, ry, nz):
-			var ni: int = _idx(nx, ry, nz)
-			if grid[ni] == Elements.EMPTY:
-				_move_cell(i, ni, ry)
+		var nx: int = x + randi_range(-1, 1); var nz: int = z + randi_range(-1, 1)
+		if _in_bounds(nx, ry, nz) and grid[_idx(nx, ry, nz)] == Elements.EMPTY:
+			_move_cell(i, _idx(nx, ry, nz), ry)
 
 
 func _step_smoke(x: int, y: int, z: int, i: int) -> void:
 	if life[i] <= 1:
-		grid[i] = Elements.EMPTY
-		life[i] = 0
-		temp[i] = Elements.AMBIENT_TEMP
-		_dirty = true
-		return
+		grid[i] = Elements.EMPTY; life[i] = 0; temp[i] = Elements.AMBIENT_TEMP; _dirty = true; return
 	life[i] -= 1
-
-	var rise_dir: int = 1 if gravity_dir <= 0 else -1
-	var ry: int = y + rise_dir
+	var ry: int = y + (1 if gravity_dir <= 0 else -1)
 	if ry >= 0 and ry < size_y:
-		var dx: int = randi_range(-1, 1)
-		var dz: int = randi_range(-1, 1)
-		var nx: int = x + dx
-		var nz: int = z + dz
-		if _in_bounds(nx, ry, nz):
-			var ni: int = _idx(nx, ry, nz)
-			if grid[ni] == Elements.EMPTY:
-				_move_cell(i, ni, ry)
-				return
-		var up_i: int = _idx(x, ry, z)
-		if grid[up_i] == Elements.EMPTY:
-			_move_cell(i, up_i, ry)
-			return
-
+		var nx: int = x + randi_range(-1, 1); var nz: int = z + randi_range(-1, 1)
+		if _in_bounds(nx, ry, nz) and grid[_idx(nx, ry, nz)] == Elements.EMPTY:
+			_move_cell(i, _idx(nx, ry, nz), ry); return
+		if grid[_idx(x, ry, z)] == Elements.EMPTY:
+			_move_cell(i, _idx(x, ry, z), ry); return
 	var dir: Vector2i = HORIZONTAL_DIRS[randi() % HORIZONTAL_DIRS.size()]
-	var sx: int = x + dir.x
-	var sz: int = z + dir.y
-	if _in_bounds(sx, y, sz):
-		var si: int = _idx(sx, y, sz)
-		if grid[si] == Elements.EMPTY:
-			_move_cell(i, si, y)
+	var sx: int = x + dir.x; var sz: int = z + dir.y
+	if _in_bounds(sx, y, sz) and grid[_idx(sx, y, sz)] == Elements.EMPTY:
+		_move_cell(i, _idx(sx, y, sz), y)
 
 
 func _rebuild_multimesh() -> void:
@@ -2778,7 +2776,6 @@ func _rebuild_multimesh() -> void:
 	var emissive_count: int = 0
 	var glass_count: int = 0
 	var total_voxels: int = 0
-
 	var glow_pos_sum := Vector3.ZERO
 	var glow_col_sum := Vector3.ZERO
 	var glow_samples: int = 0

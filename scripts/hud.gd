@@ -1,10 +1,12 @@
 extends CanvasLayer
 
-## Interfaz HUD v0.5 para "xtoxicojr powder project".
-## Incluye: Paleta con filtros (Básicos/Lab/Tech/Nuclear), Estampas 3D, Retos científicos,
-## Miniaturas reales en galería, Modo Foto + descarga PNG, Pinceles Pro y Propiedades °C.
+## Interfaz HUD v0.6 ("Ultimate Edition") para "xtoxicojr powder project".
+## Incluye: Paleta de 41 botones (6 filtros), Volar por Dentro [Tab], Clima y Desastres,
+## Estilos Visuales + Estrellas, Autor familiar (xtoxicojr/Papá), Exportar/Importar .json,
+## Estampas 3D, Retos, Miniaturas PNG y Modo Foto.
 
 @export var world_path: NodePath = ^"../VoxelWorld"
+@export var camera_rig_path: NodePath = ^"../CameraRig"
 
 const BRUSH_PRESETS: Array[Dictionary] = [
 	{"name": "Atómico", "radius": 0},
@@ -25,6 +27,7 @@ const SHAPE_NAMES: Dictionary = {
 }
 
 var _world: VoxelWorld
+var _cam_rig: CameraRig
 var _hud_main_nodes: Array[Control] = []
 var _photo_bar: PanelContainer
 var _photo_mode: bool = false
@@ -39,12 +42,15 @@ var _tool_buttons: Dictionary = {}
 var _aux_buttons: Dictionary = {}
 var _speed_buttons: Dictionary = {}
 var _gravity_buttons: Dictionary = {}
+var _weather_buttons: Dictionary = {}
+var _style_buttons: Dictionary = {}
 var _tab_buttons: Array[Button] = []
 var _tab_pages: Array[Control] = []
 
 var _project_label: Label
 var _stats_label: Label
 var _missions_btn: Button
+var _fly_btn: Button
 var _inspector_panel: PanelContainer
 var _inspector_label: Label
 
@@ -75,6 +81,7 @@ var _sound_button: Button
 # Modales
 var _creations_overlay: ColorRect
 var _save_name_input: LineEdit
+var _author_input: LineEdit
 var _saved_list_vbox: VBoxContainer
 var _sync_status_label: Label
 
@@ -89,7 +96,6 @@ var _toast_panel: PanelContainer
 var _toast_label: Label
 var _toast_timer: float = 0.0
 
-# HTTP Galería + Estampas compartidas
 var _api_origin: String = ""
 var _http_list: HTTPRequest
 var _http_action: HTTPRequest
@@ -97,15 +103,21 @@ var _http_stamps: HTTPRequest
 var _http_action_kind: String = ""
 var _server_items: Array[Dictionary] = []
 var _server_stamps: Array[Dictionary] = []
+var _waiting_web_import: bool = false
 
 var _voxel_count: int = 0
 
 
 func _ready() -> void:
 	_world = get_node_or_null(world_path) as VoxelWorld
+	_cam_rig = get_node_or_null(camera_rig_path) as CameraRig
 	_api_origin = _detect_api_origin()
 	_setup_http()
 	_build_ui()
+
+	if _cam_rig != null:
+		_cam_rig.camera_mode_changed.connect(_on_camera_mode_changed)
+		_on_camera_mode_changed(_cam_rig.camera_mode)
 
 	if _world != null:
 		_world.stats_changed.connect(_on_stats_changed)
@@ -117,6 +129,8 @@ func _ready() -> void:
 		_world.paused_changed.connect(_on_paused_changed)
 		_world.sim_speed_changed.connect(_on_sim_speed_changed)
 		_world.gravity_changed.connect(_on_gravity_changed)
+		_world.weather_changed.connect(_on_weather_changed)
+		_world.visual_style_changed.connect(_on_visual_style_changed)
 		_world.paint_mode_changed.connect(_on_paint_mode_changed)
 		_world.drop_height_changed.connect(_on_drop_height_changed)
 		_world.slice_y_changed.connect(_on_slice_y_changed)
@@ -139,6 +153,8 @@ func _ready() -> void:
 		_on_paused_changed(_world.is_paused)
 		_on_sim_speed_changed(_world.sim_speed)
 		_on_gravity_changed(_world.gravity_dir)
+		_on_weather_changed(_world.weather_mode)
+		_on_visual_style_changed(_world.visual_style)
 		_on_paint_mode_changed(_world.paint_mode)
 		_on_drop_height_changed(_world.drop_height)
 		_on_slice_y_changed(_world.slice_y)
@@ -186,6 +202,12 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_panel != null:
 			_toast_panel.visible = false
+	if _waiting_web_import and OS.has_feature("web"):
+		var imported: Variant = JavaScriptBridge.eval("window.__powderImportJson || ''", true)
+		if imported is String and not imported.is_empty():
+			JavaScriptBridge.eval("window.__powderImportJson = '';", true)
+			_waiting_web_import = false
+			_import_json_text(imported)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -193,14 +215,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_F9:
 			_set_photo_mode(not _photo_mode)
 		elif event.keycode == KEY_ESCAPE:
-			if _photo_mode:
-				_set_photo_mode(false)
-			elif _creations_overlay != null and _creations_overlay.visible:
-				_set_creations_open(false)
-			elif _stamps_overlay != null and _stamps_overlay.visible:
-				_set_stamps_open(false)
-			elif _missions_overlay != null and _missions_overlay.visible:
-				_set_missions_open(false)
+			if _photo_mode: _set_photo_mode(false)
+			elif _creations_overlay != null and _creations_overlay.visible: _set_creations_open(false)
+			elif _stamps_overlay != null and _stamps_overlay.visible: _set_stamps_open(false)
+			elif _missions_overlay != null and _missions_overlay.visible: _set_missions_open(false)
 
 
 func _make_panel_style(
@@ -225,8 +243,8 @@ func _make_accent_style(bg: Color, border: Color) -> StyleBoxFlat:
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 7
-	sb.content_margin_right = 7
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
 	sb.content_margin_top = 4
 	sb.content_margin_bottom = 4
 	return sb
@@ -251,12 +269,12 @@ func _build_ui() -> void:
 	add_child(root)
 
 	# ==========================================================================
-	# Panel izquierdo: Título, filtros de categoría y paleta de 32 botones
+	# Panel izquierdo: Título, 6 filtros de categoría y paleta de 41 elementos
 	# ==========================================================================
 	var left_panel := PanelContainer.new()
 	left_panel.position = Vector2(12, 12)
-	left_panel.custom_minimum_size = Vector2(276, 0)
-	left_panel.size = Vector2(276, 560)
+	left_panel.custom_minimum_size = Vector2(278, 0)
+	left_panel.size = Vector2(278, 595)
 	left_panel.add_theme_stylebox_override("panel", _make_panel_style())
 	left_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(left_panel)
@@ -284,16 +302,18 @@ func _build_ui() -> void:
 	_stats_label.add_theme_color_override("font_color", Color(0.72, 0.78, 0.90, 1.0))
 	left_vbox.add_child(_stats_label)
 
-	# Filtros de categoría de elementos
-	var filter_row := HBoxContainer.new()
-	filter_row.add_theme_constant_override("separation", 3)
-	left_vbox.add_child(filter_row)
+	var filter_grid := GridContainer.new()
+	filter_grid.columns = 3
+	filter_grid.add_theme_constant_override("h_separation", 3)
+	filter_grid.add_theme_constant_override("v_separation", 3)
+	left_vbox.add_child(filter_grid)
 	for fitem in [
 		{"id": "all", "name": "Todos"},
 		{"id": "basic", "name": "Básicos"},
 		{"id": "lab", "name": "Lab"},
-		{"id": "tech", "name": "Tech"},
+		{"id": "tech", "name": "Tech / Música"},
 		{"id": "nuclear", "name": "Nuclear"},
+		{"id": "life", "name": "Vida / FX"},
 	]:
 		var fid: String = fitem["id"]
 		var fb := Button.new()
@@ -301,15 +321,13 @@ func _build_ui() -> void:
 		fb.text = fitem["name"]
 		fb.add_theme_font_size_override("font_size", 10)
 		fb.focus_mode = Control.FOCUS_NONE
-		fb.pressed.connect(func() -> void:
-			_apply_palette_filter(fid)
-		)
-		filter_row.add_child(fb)
+		fb.pressed.connect(func() -> void: _apply_palette_filter(fid))
+		filter_grid.add_child(fb)
 		_palette_tab_buttons[fid] = fb
 
 	var pal_scroll := ScrollContainer.new()
 	pal_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pal_scroll.custom_minimum_size = Vector2(256, 420)
+	pal_scroll.custom_minimum_size = Vector2(258, 430)
 	left_vbox.add_child(pal_scroll)
 
 	var elem_grid := GridContainer.new()
@@ -321,22 +339,21 @@ func _build_ui() -> void:
 	for elem_id in Elements.PALETTE_ORDER:
 		var info: Dictionary = Elements.DATA[elem_id]
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(122, 27)
+		btn.custom_minimum_size = Vector2(122, 26)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var kstr: String = str(info["key"])
 		btn.text = ("   [%s] %s" % [kstr, info["name"]]) if not kstr.is_empty() else ("    %s" % info["name"])
 		btn.add_theme_font_size_override("font_size", 11)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.pressed.connect(func() -> void:
-			if _world != null:
-				_world.set_element(elem_id)
+			if _world != null: _world.set_element(elem_id)
 		)
 
 		var swatch := ColorRect.new()
 		var sw_col: Color = info["color"]
 		swatch.color = Color(sw_col.r, sw_col.g, sw_col.b, maxf(sw_col.a, 0.65))
 		swatch.position = Vector2(5, 6)
-		swatch.size = Vector2(11, 15)
+		swatch.size = Vector2(11, 14)
 		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(swatch)
 
@@ -346,18 +363,15 @@ func _build_ui() -> void:
 	_apply_palette_filter("all")
 
 	# ==========================================================================
-	# Inspector térmico en vivo (superior centro) + Toast
+	# Inspector térmico en vivo + Toast
 	# ==========================================================================
 	_inspector_panel = PanelContainer.new()
 	_inspector_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_inspector_panel.offset_left = -230
-	_inspector_panel.offset_right = 230
+	_inspector_panel.offset_left = -240
+	_inspector_panel.offset_right = 240
 	_inspector_panel.offset_top = 12
 	_inspector_panel.offset_bottom = 42
-	_inspector_panel.add_theme_stylebox_override(
-		"panel",
-		_make_panel_style(Color(0.08, 0.10, 0.16, 0.85), Color(0.35, 0.50, 0.72, 0.65))
-	)
+	_inspector_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.85), Color(0.35, 0.50, 0.72, 0.65)))
 	_inspector_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_inspector_panel.visible = false
 	root.add_child(_inspector_panel)
@@ -375,10 +389,7 @@ func _build_ui() -> void:
 	_toast_panel.offset_right = 220
 	_toast_panel.offset_top = 48
 	_toast_panel.offset_bottom = 80
-	_toast_panel.add_theme_stylebox_override(
-		"panel",
-		_make_panel_style(Color(0.11, 0.24, 0.18, 0.94), Color(0.32, 0.82, 0.56, 0.90))
-	)
+	_toast_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.11, 0.24, 0.18, 0.94), Color(0.32, 0.82, 0.56, 0.90)))
 	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_panel.visible = false
 	root.add_child(_toast_panel)
@@ -391,14 +402,14 @@ func _build_ui() -> void:
 	_toast_panel.add_child(_toast_label)
 
 	# ==========================================================================
-	# Panel derecho con Creaciones, Estampas, Retos, Foto y 3 pestañas Pro
+	# Panel derecho con Creaciones, Estampas, Retos, Volar, Foto y 4 pestañas
 	# ==========================================================================
 	var right_panel := PanelContainer.new()
 	right_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	right_panel.offset_left = -308
+	right_panel.offset_left = -316
 	right_panel.offset_top = 12
 	right_panel.offset_right = -12
-	right_panel.offset_bottom = 605
+	right_panel.offset_bottom = 615
 	right_panel.add_theme_stylebox_override("panel", _make_panel_style())
 	right_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(right_panel)
@@ -410,7 +421,7 @@ func _build_ui() -> void:
 
 	# Fila 1: Creaciones | Estampas 3D
 	var top_row1 := HBoxContainer.new()
-	top_row1.add_theme_constant_override("separation", 5)
+	top_row1.add_theme_constant_override("separation", 4)
 	right_vbox.add_child(top_row1)
 
 	var creations_btn := Button.new()
@@ -418,13 +429,8 @@ func _build_ui() -> void:
 	creations_btn.text = "Creaciones / Mapas"
 	creations_btn.add_theme_font_size_override("font_size", 11)
 	creations_btn.focus_mode = Control.FOCUS_NONE
-	creations_btn.add_theme_stylebox_override(
-		"normal",
-		_make_accent_style(Color(0.18, 0.42, 0.72, 0.95), Color(0.45, 0.72, 1.0, 1.0))
-	)
-	creations_btn.pressed.connect(func() -> void:
-		_set_creations_open(true)
-	)
+	creations_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.18, 0.42, 0.72, 0.95), Color(0.45, 0.72, 1.0, 1.0)))
+	creations_btn.pressed.connect(func() -> void: _set_creations_open(true))
 	top_row1.add_child(creations_btn)
 
 	var stamps_btn := Button.new()
@@ -432,47 +438,45 @@ func _build_ui() -> void:
 	stamps_btn.text = "Estampas 3D"
 	stamps_btn.add_theme_font_size_override("font_size", 11)
 	stamps_btn.focus_mode = Control.FOCUS_NONE
-	stamps_btn.add_theme_stylebox_override(
-		"normal",
-		_make_accent_style(Color(0.16, 0.48, 0.40, 0.95), Color(0.36, 0.88, 0.72, 1.0))
-	)
-	stamps_btn.pressed.connect(func() -> void:
-		_set_stamps_open(true)
-	)
+	stamps_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.16, 0.48, 0.40, 0.95), Color(0.36, 0.88, 0.72, 1.0)))
+	stamps_btn.pressed.connect(func() -> void: _set_stamps_open(true))
 	top_row1.add_child(stamps_btn)
 
-	# Fila 2: Retos | Modo Foto
+	# Fila 2: Retos | Volar [Tab] | Foto [F9]
 	var top_row2 := HBoxContainer.new()
-	top_row2.add_theme_constant_override("separation", 5)
+	top_row2.add_theme_constant_override("separation", 4)
 	right_vbox.add_child(top_row2)
 
 	_missions_btn = Button.new()
 	_missions_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_missions_btn.text = "Retos (0/8)"
-	_missions_btn.add_theme_font_size_override("font_size", 11)
+	_missions_btn.add_theme_font_size_override("font_size", 10)
 	_missions_btn.focus_mode = Control.FOCUS_NONE
-	_missions_btn.add_theme_stylebox_override(
-		"normal",
-		_make_accent_style(Color(0.46, 0.34, 0.12, 0.95), Color(0.98, 0.80, 0.28, 1.0))
-	)
-	_missions_btn.pressed.connect(func() -> void:
-		_set_missions_open(true)
-	)
+	_missions_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.46, 0.34, 0.12, 0.95), Color(0.98, 0.80, 0.28, 1.0)))
+	_missions_btn.pressed.connect(func() -> void: _set_missions_open(true))
 	top_row2.add_child(_missions_btn)
+
+	_fly_btn = Button.new()
+	_fly_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fly_btn.text = "Volar [Tab]"
+	_fly_btn.add_theme_font_size_override("font_size", 10)
+	_fly_btn.focus_mode = Control.FOCUS_NONE
+	_fly_btn.pressed.connect(func() -> void:
+		if _cam_rig != null: _cam_rig.toggle_camera_mode()
+	)
+	top_row2.add_child(_fly_btn)
 
 	var photo_btn := Button.new()
 	photo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	photo_btn.text = "Modo Foto [F9]"
-	photo_btn.add_theme_font_size_override("font_size", 11)
+	photo_btn.text = "Foto [F9]"
+	photo_btn.add_theme_font_size_override("font_size", 10)
 	photo_btn.focus_mode = Control.FOCUS_NONE
-	photo_btn.pressed.connect(func() -> void:
-		_set_photo_mode(true)
-	)
+	photo_btn.pressed.connect(func() -> void: _set_photo_mode(true))
 	top_row2.add_child(photo_btn)
 
 	# Fila 3: Reiniciar | Deshacer
 	var quick_row := HBoxContainer.new()
-	quick_row.add_theme_constant_override("separation", 5)
+	quick_row.add_theme_constant_override("separation", 4)
 	right_vbox.add_child(quick_row)
 
 	var reset_btn := Button.new()
@@ -481,8 +485,7 @@ func _build_ui() -> void:
 	reset_btn.add_theme_font_size_override("font_size", 11)
 	reset_btn.focus_mode = Control.FOCUS_NONE
 	reset_btn.pressed.connect(func() -> void:
-		if _world != null:
-			_world.reset_to_snapshot()
+		if _world != null: _world.reset_to_snapshot()
 	)
 	quick_row.add_child(reset_btn)
 
@@ -492,27 +495,24 @@ func _build_ui() -> void:
 	undo_btn.add_theme_font_size_override("font_size", 11)
 	undo_btn.focus_mode = Control.FOCUS_NONE
 	undo_btn.pressed.connect(func() -> void:
-		if _world != null:
-			_world.undo()
+		if _world != null: _world.undo()
 	)
 	quick_row.add_child(undo_btn)
 
-	# Pestañas
+	# 4 Pestañas: Pinceles | Prop °C | Desastres | Mundo
 	var tab_bar := HBoxContainer.new()
-	tab_bar.add_theme_constant_override("separation", 4)
+	tab_bar.add_theme_constant_override("separation", 3)
 	right_vbox.add_child(tab_bar)
 
-	var tab_names: Array[String] = ["Pinceles Pro", "Propiedades °C", "Simulación"]
+	var tab_names: Array[String] = ["Pinceles", "Prop °C", "Desastres", "Mundo"]
 	for idx in range(tab_names.size()):
 		var tb := Button.new()
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.text = tab_names[idx]
-		tb.add_theme_font_size_override("font_size", 11)
+		tb.add_theme_font_size_override("font_size", 10)
 		tb.focus_mode = Control.FOCUS_NONE
 		var tab_i: int = idx
-		tb.pressed.connect(func() -> void:
-			_select_tab(tab_i)
-		)
+		tb.pressed.connect(func() -> void: _select_tab(tab_i))
 		tab_bar.add_child(tb)
 		_tab_buttons.append(tb)
 
@@ -520,18 +520,19 @@ func _build_ui() -> void:
 
 	_tab_pages.append(_build_tab_brushes())
 	_tab_pages.append(_build_tab_properties())
+	_tab_pages.append(_build_tab_disasters())
 	_tab_pages.append(_build_tab_simulation())
 	for page in _tab_pages:
 		right_vbox.add_child(page)
 	_select_tab(0)
 
 	# ==========================================================================
-	# Barra inferior de controles + Barra flotante de Modo Foto
+	# Barra inferior + Barra flotante de Modo Foto
 	# ==========================================================================
 	var bottom_panel := PanelContainer.new()
 	bottom_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_panel.offset_left = -475
-	bottom_panel.offset_right = 475
+	bottom_panel.offset_left = -485
+	bottom_panel.offset_right = 485
 	bottom_panel.offset_top = -36
 	bottom_panel.offset_bottom = -6
 	bottom_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.14, 0.78)))
@@ -541,13 +542,12 @@ func _build_ui() -> void:
 
 	var help_label := Label.new()
 	help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help_label.text = "Clic Izq: Pintar  •  Shift+Clic: Interruptor/Girar Láser  •  Clic Der/2 Dedos: Girar  •  Y: Fijar cursor  •  H: Térmica  •  F9: Foto"
-	help_label.add_theme_font_size_override("font_size", 11)
+	help_label.text = "Clic Izq: Pintar  •  Shift+Clic: Interruptor/Nota/Girar  •  Tab: Volar por dentro (WASD+Q/E)  •  Y: Fijar cursor  •  H: Térmica  •  F9: Foto"
+	help_label.add_theme_font_size_override("font_size", 10)
 	help_label.add_theme_color_override("font_color", Color(0.82, 0.87, 0.95, 0.92))
 	help_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom_panel.add_child(help_label)
 
-	# Barra discreta de Modo Foto
 	_photo_bar = PanelContainer.new()
 	_photo_bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_photo_bar.offset_left = -290
@@ -572,9 +572,7 @@ func _build_ui() -> void:
 	var exit_photo_btn := Button.new()
 	exit_photo_btn.text = "Volver [F9 / Esc]"
 	exit_photo_btn.focus_mode = Control.FOCUS_NONE
-	exit_photo_btn.pressed.connect(func() -> void:
-		_set_photo_mode(false)
-	)
+	exit_photo_btn.pressed.connect(func() -> void: _set_photo_mode(false))
 	p_row.add_child(exit_photo_btn)
 
 	_build_creations_modal(root)
@@ -621,8 +619,7 @@ func _build_tab_brushes() -> VBoxContainer:
 		pbtn.add_theme_font_size_override("font_size", 10)
 		pbtn.focus_mode = Control.FOCUS_NONE
 		pbtn.pressed.connect(func() -> void:
-			if _world != null:
-				_world.set_brush_radius(rad)
+			if _world != null: _world.set_brush_radius(rad)
 		)
 		preset_grid.add_child(pbtn)
 		_brush_preset_buttons[rad] = pbtn
@@ -633,14 +630,10 @@ func _build_tab_brushes() -> VBoxContainer:
 	box.add_child(_brush_label)
 
 	_brush_slider = HSlider.new()
-	_brush_slider.min_value = 0
-	_brush_slider.max_value = 8
-	_brush_slider.step = 1
-	_brush_slider.value = 1
+	_brush_slider.min_value = 0; _brush_slider.max_value = 8; _brush_slider.step = 1; _brush_slider.value = 1
 	_brush_slider.focus_mode = Control.FOCUS_NONE
 	_brush_slider.value_changed.connect(func(v: float) -> void:
-		if _world != null:
-			_world.set_brush_radius(int(v))
+		if _world != null: _world.set_brush_radius(int(v))
 	)
 	box.add_child(_brush_slider)
 
@@ -655,18 +648,14 @@ func _build_tab_brushes() -> VBoxContainer:
 	sh_grid.add_theme_constant_override("v_separation", 4)
 	box.add_child(sh_grid)
 
-	for sh_id in [
-		VoxelWorld.BRUSH_SPHERE, VoxelWorld.BRUSH_CUBE, VoxelWorld.BRUSH_HOLLOW,
-		VoxelWorld.BRUSH_CYLINDER, VoxelWorld.BRUSH_SPRAY,
-	]:
+	for sh_id in [VoxelWorld.BRUSH_SPHERE, VoxelWorld.BRUSH_CUBE, VoxelWorld.BRUSH_HOLLOW, VoxelWorld.BRUSH_CYLINDER, VoxelWorld.BRUSH_SPRAY]:
 		var sbtn := Button.new()
 		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sbtn.text = SHAPE_NAMES[sh_id]
 		sbtn.add_theme_font_size_override("font_size", 11)
 		sbtn.focus_mode = Control.FOCUS_NONE
 		sbtn.pressed.connect(func() -> void:
-			if _world != null:
-				_world.set_brush_shape(sh_id)
+			if _world != null: _world.set_brush_shape(sh_id)
 		)
 		sh_grid.add_child(sbtn)
 		_shape_buttons[sh_id] = sbtn
@@ -676,8 +665,7 @@ func _build_tab_brushes() -> VBoxContainer:
 	_overwrite_check.add_theme_font_size_override("font_size", 11)
 	_overwrite_check.focus_mode = Control.FOCUS_NONE
 	_overwrite_check.toggled.connect(func(on: bool) -> void:
-		if _world != null:
-			_world.set_brush_overwrite(on)
+		if _world != null: _world.set_brush_overwrite(on)
 	)
 	box.add_child(_overwrite_check)
 
@@ -686,8 +674,7 @@ func _build_tab_brushes() -> VBoxContainer:
 	_cursor_lock_button.add_theme_font_size_override("font_size", 11)
 	_cursor_lock_button.focus_mode = Control.FOCUS_NONE
 	_cursor_lock_button.pressed.connect(func() -> void:
-		if _world != null:
-			_world.toggle_cursor_lock()
+		if _world != null: _world.toggle_cursor_lock()
 	)
 	box.add_child(_cursor_lock_button)
 
@@ -698,8 +685,7 @@ func _build_tab_brushes() -> VBoxContainer:
 	_mode_button.add_theme_font_size_override("font_size", 11)
 	_mode_button.focus_mode = Control.FOCUS_NONE
 	_mode_button.pressed.connect(func() -> void:
-		if _world != null:
-			_world.toggle_paint_mode()
+		if _world != null: _world.toggle_paint_mode()
 	)
 	box.add_child(_mode_button)
 
@@ -709,14 +695,10 @@ func _build_tab_brushes() -> VBoxContainer:
 	box.add_child(_height_label)
 
 	_height_slider = HSlider.new()
-	_height_slider.min_value = 0
-	_height_slider.max_value = 31
-	_height_slider.step = 1
-	_height_slider.value = 24
+	_height_slider.min_value = 0; _height_slider.max_value = 31; _height_slider.step = 1; _height_slider.value = 24
 	_height_slider.focus_mode = Control.FOCUS_NONE
 	_height_slider.value_changed.connect(func(v: float) -> void:
-		if _world != null:
-			_world.set_drop_height(int(v))
+		if _world != null: _world.set_drop_height(int(v))
 	)
 	box.add_child(_height_slider)
 
@@ -726,14 +708,10 @@ func _build_tab_brushes() -> VBoxContainer:
 	box.add_child(_slice_label)
 
 	_slice_slider = HSlider.new()
-	_slice_slider.min_value = 1
-	_slice_slider.max_value = 32
-	_slice_slider.step = 1
-	_slice_slider.value = 32
+	_slice_slider.min_value = 1; _slice_slider.max_value = 32; _slice_slider.step = 1; _slice_slider.value = 32
 	_slice_slider.focus_mode = Control.FOCUS_NONE
 	_slice_slider.value_changed.connect(func(v: float) -> void:
-		if _world != null:
-			_world.set_slice_y(int(v))
+		if _world != null: _world.set_slice_y(int(v))
 	)
 	box.add_child(_slice_slider)
 
@@ -755,14 +733,13 @@ func _build_tab_properties() -> VBoxContainer:
 	tool_grid.add_theme_constant_override("v_separation", 4)
 	box.add_child(tool_grid)
 
-	var tools: Array[Dictionary] = [
+	for t in [
 		{"id": VoxelWorld.TOOL_PAINT, "name": "Pintar Material"},
 		{"id": VoxelWorld.TOOL_INTERACT, "name": "Activar / Girar"},
 		{"id": VoxelWorld.TOOL_HEAT, "name": "Calentar (+°C)"},
 		{"id": VoxelWorld.TOOL_COOL, "name": "Enfriar (-°C)"},
 		{"id": VoxelWorld.TOOL_PROP, "name": "Aplicar PROP"},
-	]
-	for t in tools:
+	]:
 		var tid: int = int(t["id"])
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -770,8 +747,7 @@ func _build_tab_properties() -> VBoxContainer:
 		btn.add_theme_font_size_override("font_size", 11)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.pressed.connect(func() -> void:
-			if _world != null:
-				_world.set_tool_mode(tid)
+			if _world != null: _world.set_tool_mode(tid)
 		)
 		tool_grid.add_child(btn)
 		_tool_buttons[tid] = btn
@@ -781,8 +757,7 @@ func _build_tab_properties() -> VBoxContainer:
 	_thermal_button.add_theme_font_size_override("font_size", 11)
 	_thermal_button.focus_mode = Control.FOCUS_NONE
 	_thermal_button.pressed.connect(func() -> void:
-		if _world != null:
-			_world.toggle_thermal_view()
+		if _world != null: _world.toggle_thermal_view()
 	)
 	box.add_child(_thermal_button)
 
@@ -797,35 +772,26 @@ func _build_tab_properties() -> VBoxContainer:
 	_prop_apply_temp_cb.add_theme_font_size_override("font_size", 11)
 	_prop_apply_temp_cb.focus_mode = Control.FOCUS_NONE
 	_prop_apply_temp_cb.toggled.connect(func(on: bool) -> void:
-		if _world != null:
-			_world.prop_apply_temp = on
+		if _world != null: _world.prop_apply_temp = on
 	)
 	temp_row.add_child(_prop_apply_temp_cb)
 
 	_prop_temp_spin = SpinBox.new()
-	_prop_temp_spin.min_value = -270.0
-	_prop_temp_spin.max_value = 3000.0
-	_prop_temp_spin.step = 10.0
-	_prop_temp_spin.value = 500.0
+	_prop_temp_spin.min_value = -270.0; _prop_temp_spin.max_value = 3000.0; _prop_temp_spin.step = 10.0; _prop_temp_spin.value = 500.0
 	_prop_temp_spin.suffix = " °C"
 	_prop_temp_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_prop_temp_spin.value_changed.connect(func(v: float) -> void:
-		if _world != null:
-			_world.prop_temp = v
+		if _world != null: _world.prop_temp = v
 		if _prop_temp_slider != null and not is_equal_approx(_prop_temp_slider.value, v):
 			_prop_temp_slider.set_value_no_signal(v)
 	)
 	temp_row.add_child(_prop_temp_spin)
 
 	_prop_temp_slider = HSlider.new()
-	_prop_temp_slider.min_value = -270.0
-	_prop_temp_slider.max_value = 3000.0
-	_prop_temp_slider.step = 10.0
-	_prop_temp_slider.value = 500.0
+	_prop_temp_slider.min_value = -270.0; _prop_temp_slider.max_value = 3000.0; _prop_temp_slider.step = 10.0; _prop_temp_slider.value = 500.0
 	_prop_temp_slider.focus_mode = Control.FOCUS_NONE
 	_prop_temp_slider.value_changed.connect(func(v: float) -> void:
-		if _world != null:
-			_world.prop_temp = v
+		if _world != null: _world.prop_temp = v
 		if _prop_temp_spin != null and not is_equal_approx(_prop_temp_spin.value, v):
 			_prop_temp_spin.set_value_no_signal(v)
 	)
@@ -840,21 +806,18 @@ func _build_tab_properties() -> VBoxContainer:
 		tb.text = "%d°" % int(preset_t)
 		tb.add_theme_font_size_override("font_size", 10)
 		tb.focus_mode = Control.FOCUS_NONE
-		tb.pressed.connect(func() -> void:
-			_set_prop_temp_ui(preset_t)
-		)
+		tb.pressed.connect(func() -> void: _set_prop_temp_ui(preset_t))
 		tpre_row.add_child(tb)
 
 	box.add_child(HSeparator.new())
 
 	_prop_apply_aux_cb = CheckBox.new()
-	_prop_apply_aux_cb.text = "Modo Bomba / Imán / Láser (Aux)"
+	_prop_apply_aux_cb.text = "Modo Bomba / Imán / Láser / Cañón (Aux)"
 	_prop_apply_aux_cb.button_pressed = false
-	_prop_apply_aux_cb.add_theme_font_size_override("font_size", 11)
+	_prop_apply_aux_cb.add_theme_font_size_override("font_size", 10)
 	_prop_apply_aux_cb.focus_mode = Control.FOCUS_NONE
 	_prop_apply_aux_cb.toggled.connect(func(on: bool) -> void:
-		if _world != null:
-			_world.prop_apply_aux = on
+		if _world != null: _world.prop_apply_aux = on
 	)
 	box.add_child(_prop_apply_aux_cb)
 
@@ -877,21 +840,19 @@ func _build_tab_properties() -> VBoxContainer:
 		ab.add_theme_font_size_override("font_size", 10)
 		ab.focus_mode = Control.FOCUS_NONE
 		ab.pressed.connect(func() -> void:
-			if _world != null:
-				_world.prop_aux = av
+			if _world != null: _world.prop_aux = av
 			_update_aux_buttons(av)
 		)
 		aux_grid.add_child(ab)
 		_aux_buttons[av] = ab
 
 	_prop_apply_life_cb = CheckBox.new()
-	_prop_apply_life_cb.text = "Cambiar Vida (Fuego/Humo/LN2)"
+	_prop_apply_life_cb.text = "Cambiar Vida (Fuego/Humo/Cohete)"
 	_prop_apply_life_cb.button_pressed = false
-	_prop_apply_life_cb.add_theme_font_size_override("font_size", 11)
+	_prop_apply_life_cb.add_theme_font_size_override("font_size", 10)
 	_prop_apply_life_cb.focus_mode = Control.FOCUS_NONE
 	_prop_apply_life_cb.toggled.connect(func(on: bool) -> void:
-		if _world != null:
-			_world.prop_apply_life = on
+		if _world != null: _world.prop_apply_life = on
 	)
 	box.add_child(_prop_apply_life_cb)
 
@@ -901,17 +862,111 @@ func _build_tab_properties() -> VBoxContainer:
 	box.add_child(_prop_life_label)
 
 	_prop_life_slider = HSlider.new()
-	_prop_life_slider.min_value = 5
-	_prop_life_slider.max_value = 250
-	_prop_life_slider.step = 5
-	_prop_life_slider.value = 40
+	_prop_life_slider.min_value = 5; _prop_life_slider.max_value = 250; _prop_life_slider.step = 5; _prop_life_slider.value = 40
 	_prop_life_slider.focus_mode = Control.FOCUS_NONE
 	_prop_life_slider.value_changed.connect(func(v: float) -> void:
-		if _world != null:
-			_world.prop_life = int(v)
+		if _world != null: _world.prop_life = int(v)
 		_prop_life_label.text = "Vida: %d" % int(v)
 	)
 	box.add_child(_prop_life_slider)
+
+	return box
+
+
+func _build_tab_disasters() -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+
+	var w_lbl := Label.new()
+	w_lbl.text = "Clima y Desastres Naturales"
+	w_lbl.add_theme_font_size_override("font_size", 12)
+	box.add_child(w_lbl)
+
+	var w_grid := GridContainer.new()
+	w_grid.columns = 2
+	w_grid.add_theme_constant_override("h_separation", 5)
+	w_grid.add_theme_constant_override("v_separation", 5)
+	box.add_child(w_grid)
+
+	for witem in [
+		{"id": VoxelWorld.WEATHER_NONE, "name": "Despejado"},
+		{"id": VoxelWorld.WEATHER_RAIN, "name": "Lluvia"},
+		{"id": VoxelWorld.WEATHER_SNOW, "name": "Nevada"},
+		{"id": VoxelWorld.WEATHER_STORM, "name": "Tormenta Rayos"},
+		{"id": VoxelWorld.WEATHER_ACID, "name": "Lluvia Ácida"},
+		{"id": VoxelWorld.WEATHER_METEOR, "name": "Meteoritos"},
+	]:
+		var wid: int = int(witem["id"])
+		var wb := Button.new()
+		wb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wb.text = witem["name"]
+		wb.add_theme_font_size_override("font_size", 11)
+		wb.focus_mode = Control.FOCUS_NONE
+		wb.pressed.connect(func() -> void:
+			if _world != null: _world.set_weather_mode(wid)
+		)
+		w_grid.add_child(wb)
+		_weather_buttons[wid] = wb
+
+	var boom_row := HBoxContainer.new()
+	boom_row.add_theme_constant_override("separation", 5)
+	box.add_child(boom_row)
+
+	var meteor_now := Button.new()
+	meteor_now.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	meteor_now.text = "¡Meteorito YA!"
+	meteor_now.add_theme_font_size_override("font_size", 11)
+	meteor_now.focus_mode = Control.FOCUS_NONE
+	meteor_now.add_theme_stylebox_override("normal", _make_accent_style(Color(0.55, 0.20, 0.10, 0.95), Color(1.0, 0.45, 0.18, 1.0)))
+	meteor_now.pressed.connect(func() -> void:
+		if _world != null: _world.trigger_meteor()
+	)
+	boom_row.add_child(meteor_now)
+
+	var bolt_now := Button.new()
+	bolt_now.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bolt_now.text = "¡Rayo YA!"
+	bolt_now.add_theme_font_size_override("font_size", 11)
+	bolt_now.focus_mode = Control.FOCUS_NONE
+	bolt_now.add_theme_stylebox_override("normal", _make_accent_style(Color(0.45, 0.42, 0.10, 0.95), Color(1.0, 0.92, 0.25, 1.0)))
+	bolt_now.pressed.connect(func() -> void:
+		if _world != null: _world.trigger_lightning()
+	)
+	boom_row.add_child(bolt_now)
+
+	box.add_child(HSeparator.new())
+
+	var st_lbl := Label.new()
+	st_lbl.text = "Estilo Visual 3D"
+	st_lbl.add_theme_font_size_override("font_size", 12)
+	box.add_child(st_lbl)
+
+	var st_row := HBoxContainer.new()
+	st_row.add_theme_constant_override("separation", 4)
+	box.add_child(st_row)
+	for sitem in [
+		{"id": VoxelWorld.STYLE_CUBES, "name": "Cubos"},
+		{"id": VoxelWorld.STYLE_BLOCKS, "name": "Bloques"},
+		{"id": VoxelWorld.STYLE_SPHERES, "name": "Esferas"},
+	]:
+		var sid: int = int(sitem["id"])
+		var sb := Button.new()
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sb.text = sitem["name"]
+		sb.add_theme_font_size_override("font_size", 11)
+		sb.focus_mode = Control.FOCUS_NONE
+		sb.pressed.connect(func() -> void:
+			if _world != null: _world.set_visual_style(sid)
+		)
+		st_row.add_child(sb)
+		_style_buttons[sid] = sb
+
+	var tip := Label.new()
+	tip.text = "Truco: Activa Modo Noche [L] para ver las estrellas espaciales, los Fuegos Artificiales y los LEDs RGB."
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.add_theme_font_size_override("font_size", 11)
+	tip.add_theme_color_override("font_color", Color(0.74, 0.84, 0.96, 0.9))
+	box.add_child(tip)
 
 	return box
 
@@ -935,8 +990,7 @@ func _build_tab_simulation() -> VBoxContainer:
 		sbtn.add_theme_font_size_override("font_size", 11)
 		sbtn.focus_mode = Control.FOCUS_NONE
 		sbtn.pressed.connect(func() -> void:
-			if _world != null:
-				_world.set_sim_speed(spd)
+			if _world != null: _world.set_sim_speed(spd)
 		)
 		speed_row.add_child(sbtn)
 		_speed_buttons[spd] = sbtn
@@ -957,8 +1011,7 @@ func _build_tab_simulation() -> VBoxContainer:
 		gb.add_theme_font_size_override("font_size", 11)
 		gb.focus_mode = Control.FOCUS_NONE
 		gb.pressed.connect(func() -> void:
-			if _world != null:
-				_world.set_gravity_dir(gv)
+			if _world != null: _world.set_gravity_dir(gv)
 		)
 		grav_row.add_child(gb)
 		_gravity_buttons[gv] = gb
@@ -991,8 +1044,7 @@ func _build_tab_simulation() -> VBoxContainer:
 		mb.add_theme_font_size_override("font_size", 10)
 		mb.focus_mode = Control.FOCUS_NONE
 		mb.pressed.connect(func() -> void:
-			if _world != null:
-				_world.resize_world(sz.x, sz.y, sz.z, _keep_on_resize_cb.button_pressed)
+			if _world != null: _world.resize_world(sz.x, sz.y, sz.z, _keep_on_resize_cb.button_pressed)
 		)
 		map_grid.add_child(mb)
 
@@ -1004,12 +1056,11 @@ func _build_tab_simulation() -> VBoxContainer:
 
 	_night_button = Button.new()
 	_night_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_night_button.text = "Modo: Día [L]"
+	_night_button.text = "Día / Noche [L]"
 	_night_button.add_theme_font_size_override("font_size", 11)
 	_night_button.focus_mode = Control.FOCUS_NONE
 	_night_button.pressed.connect(func() -> void:
-		if _world != null:
-			_world.toggle_night_mode()
+		if _world != null: _world.toggle_night_mode()
 	)
 	env_row.add_child(_night_button)
 
@@ -1019,8 +1070,7 @@ func _build_tab_simulation() -> VBoxContainer:
 	_sound_button.add_theme_font_size_override("font_size", 11)
 	_sound_button.focus_mode = Control.FOCUS_NONE
 	_sound_button.pressed.connect(func() -> void:
-		if _world != null:
-			_world.toggle_sound()
+		if _world != null: _world.toggle_sound()
 	)
 	env_row.add_child(_sound_button)
 
@@ -1034,8 +1084,7 @@ func _build_tab_simulation() -> VBoxContainer:
 	_pause_button.add_theme_font_size_override("font_size", 11)
 	_pause_button.focus_mode = Control.FOCUS_NONE
 	_pause_button.pressed.connect(func() -> void:
-		if _world != null:
-			_world.toggle_pause()
+		if _world != null: _world.toggle_pause()
 	)
 	sim_row.add_child(_pause_button)
 
@@ -1045,8 +1094,7 @@ func _build_tab_simulation() -> VBoxContainer:
 	checkpoint_btn.add_theme_font_size_override("font_size", 11)
 	checkpoint_btn.focus_mode = Control.FOCUS_NONE
 	checkpoint_btn.pressed.connect(func() -> void:
-		if _world != null:
-			_world.save_snapshot("Punto de reinicio actualizado")
+		if _world != null: _world.save_snapshot("Punto de reinicio actualizado")
 	)
 	sim_row.add_child(checkpoint_btn)
 
@@ -1055,8 +1103,7 @@ func _build_tab_simulation() -> VBoxContainer:
 	clear_btn.add_theme_font_size_override("font_size", 11)
 	clear_btn.focus_mode = Control.FOCUS_NONE
 	clear_btn.pressed.connect(func() -> void:
-		if _world != null:
-			_world.clear_world(true)
+		if _world != null: _world.clear_world(true)
 	)
 	box.add_child(clear_btn)
 
@@ -1064,12 +1111,9 @@ func _build_tab_simulation() -> VBoxContainer:
 
 
 func _set_prop_temp_ui(val: float) -> void:
-	if _world != null:
-		_world.prop_temp = val
-	if _prop_temp_spin != null:
-		_prop_temp_spin.set_value_no_signal(val)
-	if _prop_temp_slider != null:
-		_prop_temp_slider.set_value_no_signal(val)
+	if _world != null: _world.prop_temp = val
+	if _prop_temp_spin != null: _prop_temp_spin.set_value_no_signal(val)
+	if _prop_temp_slider != null: _prop_temp_slider.set_value_no_signal(val)
 
 
 func _update_aux_buttons(val: int) -> void:
@@ -1078,16 +1122,14 @@ func _update_aux_buttons(val: int) -> void:
 
 
 # ==============================================================================
-# MODO FOTO Y CAPTURA DE MINIATURAS / PNG
+# MODO FOTO, EXPORTAR/IMPORTAR JSON Y MINIATURAS
 # ==============================================================================
 
 func _set_photo_mode(enabled: bool) -> void:
 	_photo_mode = enabled
 	for n in _hud_main_nodes:
-		if n != null:
-			n.visible = not enabled
-	if _photo_bar != null:
-		_photo_bar.visible = enabled
+		if n != null: n.visible = not enabled
+	if _photo_bar != null: _photo_bar.visible = enabled
 	if enabled:
 		_set_creations_open(false)
 		_set_stamps_open(false)
@@ -1096,26 +1138,20 @@ func _set_photo_mode(enabled: bool) -> void:
 
 func _capture_thumbnail_b64() -> String:
 	var tex: ViewportTexture = get_viewport().get_texture()
-	if tex == null:
-		return ""
+	if tex == null: return ""
 	var img: Image = tex.get_image()
-	if img == null or img.is_empty():
-		return ""
+	if img == null or img.is_empty(): return ""
 	img.resize(160, 90, Image.INTERPOLATE_BILINEAR)
 	var png_bytes: PackedByteArray = img.save_png_to_buffer()
-	if png_bytes.is_empty():
-		return ""
-	return Marshalls.raw_to_base64(png_bytes)
+	return Marshalls.raw_to_base64(png_bytes) if not png_bytes.is_empty() else ""
 
 
 func _download_screenshot_png() -> void:
-	if _photo_bar != null:
-		_photo_bar.visible = false
+	if _photo_bar != null: _photo_bar.visible = false
 	await RenderingServer.frame_post_draw
 	var tex: ViewportTexture = get_viewport().get_texture()
 	var img: Image = tex.get_image() if tex != null else null
-	if _photo_bar != null and _photo_mode:
-		_photo_bar.visible = true
+	if _photo_bar != null and _photo_mode: _photo_bar.visible = true
 	if img == null or img.is_empty():
 		_show_toast("No se pudo capturar la imagen")
 		return
@@ -1136,13 +1172,75 @@ func _download_screenshot_png() -> void:
 		_show_toast("Foto descargada: %s" % fname)
 	else:
 		DirAccess.make_dir_recursive_absolute("user://screenshots")
-		var path: String = "user://screenshots/powder_%d.png" % Time.get_unix_time_from_system()
-		img.save_png(path)
+		img.save_png("user://screenshots/powder_%d.png" % Time.get_unix_time_from_system())
 		_show_toast("Foto guardada en screenshots")
 
 
+func _export_creation_json() -> void:
+	if _world == null: return
+	var cname: String = _save_name_input.text.strip_edges() if _save_name_input != null else _world.current_project_name
+	var author: String = _author_input.text.strip_edges() if _author_input != null else _world.current_author
+	var payload: Dictionary = SaveManager.build_payload(cname, _world, "", author)
+	var json_str: String = JSON.stringify(payload)
+	var fname: String = "%s.json" % payload["id"]
+	if OS.has_feature("web"):
+		var b64: String = Marshalls.utf8_to_base64(json_str)
+		JavaScriptBridge.eval("""
+			(function(){
+				const a = document.createElement('a');
+				a.href = 'data:application/json;base64,%s';
+				a.download = '%s';
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+			})();
+		""" % [b64, fname])
+		_show_toast("Archivo exportado: %s" % fname)
+	else:
+		DirAccess.make_dir_recursive_absolute("user://exports")
+		var f := FileAccess.open("user://exports/" + fname, FileAccess.WRITE)
+		if f != null:
+			f.store_string(json_str)
+			f.close()
+			_show_toast("Exportado a user://exports/%s" % fname)
+
+
+func _trigger_import_json() -> void:
+	if OS.has_feature("web"):
+		_waiting_web_import = true
+		JavaScriptBridge.eval("""
+			(function(){
+				window.__powderImportJson = '';
+				const inp = document.createElement('input');
+				inp.type = 'file';
+				inp.accept = '.json,application/json';
+				inp.onchange = function(e) {
+					const file = e.target.files[0];
+					if (!file) return;
+					const reader = new FileReader();
+					reader.onload = function() { window.__powderImportJson = reader.result || ''; };
+					reader.readAsText(file);
+				};
+				inp.click();
+			})();
+		""")
+		_show_toast("Selecciona un archivo .json para importar")
+	else:
+		_show_toast("En Desktop abre archivos desde user://creations/")
+
+
+func _import_json_text(text: String) -> void:
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary) or not parsed.has("rle"):
+		_show_toast("Archivo .json no válido")
+		return
+	var decoded: Dictionary = SaveManager.parse_payload(parsed)
+	if _world != null and _world.apply_loaded_payload(decoded):
+		_set_creations_open(false)
+
+
 # ==============================================================================
-# MODAL 1: CREACIONES Y MAPAS (CON MINIATURAS)
+# MODALES: CREACIONES (CON AUTOR + EXPORT/IMPORT), ESTAMPAS Y RETOS
 # ==============================================================================
 
 func _build_creations_modal(root: Control) -> void:
@@ -1158,22 +1256,19 @@ func _build_creations_modal(root: Control) -> void:
 	_creations_overlay.add_child(center)
 
 	var modal := PanelContainer.new()
-	modal.custom_minimum_size = Vector2(720, 600)
-	modal.add_theme_stylebox_override(
-		"panel",
-		_make_panel_style(Color(0.10, 0.12, 0.18, 0.98), Color(0.42, 0.62, 0.92, 0.85))
-	)
+	modal.custom_minimum_size = Vector2(740, 620)
+	modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.10, 0.12, 0.18, 0.98), Color(0.42, 0.62, 0.92, 0.85)))
 	center.add_child(modal)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 8)
+	vbox.add_theme_constant_override("separation", 7)
 	modal.add_child(vbox)
 
 	var header := HBoxContainer.new()
 	vbox.add_child(header)
 
 	var mtitle := Label.new()
-	mtitle.text = "Creaciones y Mapas — xtoxicojr powder project"
+	mtitle.text = "Creaciones, Mapas y Galería Familiar"
 	mtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mtitle.add_theme_font_size_override("font_size", 16)
 	mtitle.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42, 1.0))
@@ -1182,45 +1277,71 @@ func _build_creations_modal(root: Control) -> void:
 	var close_btn := Button.new()
 	close_btn.text = "Cerrar [Esc]"
 	close_btn.focus_mode = Control.FOCUS_NONE
-	close_btn.pressed.connect(func() -> void:
-		_set_creations_open(false)
-	)
+	close_btn.pressed.connect(func() -> void: _set_creations_open(false))
 	header.add_child(close_btn)
 
 	vbox.add_child(HSeparator.new())
 
-	var save_lbl := Label.new()
-	save_lbl.text = "Guardar creación actual con miniatura (sincronizada en casa)" if not _api_origin.is_empty() else "Guardar creación actual con miniatura"
-	save_lbl.add_theme_font_size_override("font_size", 12)
-	vbox.add_child(save_lbl)
-
+	# Guardar + Autor + Exportar/Importar
 	var save_row := HBoxContainer.new()
-	save_row.add_theme_constant_override("separation", 8)
+	save_row.add_theme_constant_override("separation", 6)
 	vbox.add_child(save_row)
 
 	_save_name_input = LineEdit.new()
 	_save_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_save_name_input.placeholder_text = "Nombre de tu creación (ej: Mi reactor nuclear)"
-	_save_name_input.text_submitted.connect(func(_t: String) -> void:
-		_on_save_pressed()
-	)
+	_save_name_input.placeholder_text = "Nombre de tu creación"
+	_save_name_input.text_submitted.connect(func(_t: String) -> void: _on_save_pressed())
 	save_row.add_child(_save_name_input)
 
 	var save_btn := Button.new()
 	save_btn.text = "Guardar"
-	save_btn.custom_minimum_size = Vector2(110, 0)
+	save_btn.custom_minimum_size = Vector2(90, 0)
 	save_btn.focus_mode = Control.FOCUS_NONE
-	save_btn.add_theme_stylebox_override(
-		"normal",
-		_make_accent_style(Color(0.15, 0.50, 0.30, 0.95), Color(0.35, 0.85, 0.55, 1.0))
-	)
+	save_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.15, 0.50, 0.30, 0.95), Color(0.35, 0.85, 0.55, 1.0)))
 	save_btn.pressed.connect(_on_save_pressed)
 	save_row.add_child(save_btn)
+
+	var exp_btn := Button.new()
+	exp_btn.text = "Exportar .json"
+	exp_btn.focus_mode = Control.FOCUS_NONE
+	exp_btn.pressed.connect(_export_creation_json)
+	save_row.add_child(exp_btn)
+
+	var imp_btn := Button.new()
+	imp_btn.text = "Importar .json"
+	imp_btn.focus_mode = Control.FOCUS_NONE
+	imp_btn.pressed.connect(_trigger_import_json)
+	save_row.add_child(imp_btn)
+
+	var author_row := HBoxContainer.new()
+	author_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(author_row)
+
+	var albl := Label.new()
+	albl.text = "Autor:"
+	albl.add_theme_font_size_override("font_size", 12)
+	author_row.add_child(albl)
+
+	_author_input = LineEdit.new()
+	_author_input.text = "xtoxicojr"
+	_author_input.custom_minimum_size = Vector2(150, 0)
+	author_row.add_child(_author_input)
+
+	for quick_author in ["xtoxicojr", "Papá"]:
+		var qab := Button.new()
+		qab.text = quick_author
+		qab.add_theme_font_size_override("font_size", 11)
+		qab.focus_mode = Control.FOCUS_NONE
+		qab.pressed.connect(func() -> void:
+			_author_input.text = quick_author
+			if _world != null: _world.current_author = quick_author
+		)
+		author_row.add_child(qab)
 
 	vbox.add_child(HSeparator.new())
 
 	var sz_row := HBoxContainer.new()
-	sz_row.add_theme_constant_override("separation", 6)
+	sz_row.add_theme_constant_override("separation", 5)
 	vbox.add_child(sz_row)
 	for mp in VoxelWorld.MAP_PRESETS:
 		var sz: Vector3i = mp["size"]
@@ -1237,14 +1358,14 @@ func _build_creations_modal(root: Control) -> void:
 		sz_row.add_child(mb)
 
 	var new_lbl := Label.new()
-	new_lbl.text = "Plantillas listas para jugar (10 mundos)"
+	new_lbl.text = "Plantillas listas para jugar (12 mundos)"
 	new_lbl.add_theme_font_size_override("font_size", 12)
 	vbox.add_child(new_lbl)
 
 	var tpl_grid := GridContainer.new()
-	tpl_grid.columns = 5
+	tpl_grid.columns = 4
 	tpl_grid.add_theme_constant_override("h_separation", 5)
-	tpl_grid.add_theme_constant_override("v_separation", 5)
+	tpl_grid.add_theme_constant_override("v_separation", 4)
 	vbox.add_child(tpl_grid)
 
 	for tpl in SaveManager.TEMPLATES:
@@ -1268,7 +1389,7 @@ func _build_creations_modal(root: Control) -> void:
 	vbox.add_child(list_hdr)
 
 	var list_lbl := Label.new()
-	list_lbl.text = "Mis creaciones guardadas"
+	list_lbl.text = "Galería de Creaciones"
 	list_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_lbl.add_theme_font_size_override("font_size", 13)
 	list_hdr.add_child(list_lbl)
@@ -1281,7 +1402,7 @@ func _build_creations_modal(root: Control) -> void:
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(0, 210)
+	scroll.custom_minimum_size = Vector2(0, 190)
 	vbox.add_child(scroll)
 
 	_saved_list_vbox = VBoxContainer.new()
@@ -1289,10 +1410,6 @@ func _build_creations_modal(root: Control) -> void:
 	_saved_list_vbox.add_theme_constant_override("separation", 6)
 	scroll.add_child(_saved_list_vbox)
 
-
-# ==============================================================================
-# MODAL 2: ESTAMPAS 3D (COPIAR, GUARDAR Y PEGAR)
-# ==============================================================================
 
 func _build_stamps_modal(root: Control) -> void:
 	_stamps_overlay = ColorRect.new()
@@ -1308,10 +1425,7 @@ func _build_stamps_modal(root: Control) -> void:
 
 	var modal := PanelContainer.new()
 	modal.custom_minimum_size = Vector2(580, 480)
-	modal.add_theme_stylebox_override(
-		"panel",
-		_make_panel_style(Color(0.10, 0.13, 0.18, 0.98), Color(0.35, 0.85, 0.70, 0.85))
-	)
+	modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.10, 0.13, 0.18, 0.98), Color(0.35, 0.85, 0.70, 0.85)))
 	center.add_child(modal)
 
 	var vbox := VBoxContainer.new()
@@ -1331,17 +1445,10 @@ func _build_stamps_modal(root: Control) -> void:
 	var close_btn := Button.new()
 	close_btn.text = "Cerrar [Esc]"
 	close_btn.focus_mode = Control.FOCUS_NONE
-	close_btn.pressed.connect(func() -> void:
-		_set_stamps_open(false)
-	)
+	close_btn.pressed.connect(func() -> void: _set_stamps_open(false))
 	header.add_child(close_btn)
 
 	vbox.add_child(HSeparator.new())
-
-	var cap_lbl := Label.new()
-	cap_lbl.text = "Capturar tu construcción actual como Estampa 3D (recorta automáticamente, máx. 24³)"
-	cap_lbl.add_theme_font_size_override("font_size", 11)
-	vbox.add_child(cap_lbl)
 
 	var cap_row := HBoxContainer.new()
 	cap_row.add_theme_constant_override("separation", 8)
@@ -1349,16 +1456,13 @@ func _build_stamps_modal(root: Control) -> void:
 
 	_stamp_name_input = LineEdit.new()
 	_stamp_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stamp_name_input.placeholder_text = "Nombre de la estampa (ej: Mi Mega Bomba)"
+	_stamp_name_input.placeholder_text = "Nombre de la estampa (recorta tu creación, máx 24³)"
 	cap_row.add_child(_stamp_name_input)
 
 	var cap_btn := Button.new()
 	cap_btn.text = "Capturar"
 	cap_btn.focus_mode = Control.FOCUS_NONE
-	cap_btn.add_theme_stylebox_override(
-		"normal",
-		_make_accent_style(Color(0.15, 0.50, 0.35, 0.95), Color(0.35, 0.90, 0.65, 1.0))
-	)
+	cap_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.15, 0.50, 0.35, 0.95), Color(0.35, 0.90, 0.65, 1.0)))
 	cap_btn.pressed.connect(_on_capture_stamp_pressed)
 	cap_row.add_child(cap_btn)
 
@@ -1374,10 +1478,6 @@ func _build_stamps_modal(root: Control) -> void:
 	scroll.add_child(_stamps_list_vbox)
 
 
-# ==============================================================================
-# MODAL 3: DESAFÍOS CIENTÍFICOS (RETOS Y MEDALLAS)
-# ==============================================================================
-
 func _build_missions_modal(root: Control) -> void:
 	_missions_overlay = ColorRect.new()
 	_missions_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1392,10 +1492,7 @@ func _build_missions_modal(root: Control) -> void:
 
 	var modal := PanelContainer.new()
 	modal.custom_minimum_size = Vector2(560, 490)
-	modal.add_theme_stylebox_override(
-		"panel",
-		_make_panel_style(Color(0.10, 0.12, 0.18, 0.98), Color(0.98, 0.80, 0.30, 0.85))
-	)
+	modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.10, 0.12, 0.18, 0.98), Color(0.98, 0.80, 0.30, 0.85)))
 	center.add_child(modal)
 
 	var vbox := VBoxContainer.new()
@@ -1425,9 +1522,7 @@ func _build_missions_modal(root: Control) -> void:
 	var close_btn := Button.new()
 	close_btn.text = "Cerrar [Esc]"
 	close_btn.focus_mode = Control.FOCUS_NONE
-	close_btn.pressed.connect(func() -> void:
-		_set_missions_open(false)
-	)
+	close_btn.pressed.connect(func() -> void: _set_missions_open(false))
 	header.add_child(close_btn)
 
 	vbox.add_child(HSeparator.new())
@@ -1443,38 +1538,35 @@ func _build_missions_modal(root: Control) -> void:
 
 
 # ==============================================================================
-# LÓGICA DE MODALES + SINCRONIZACIÓN CON SERVIDOR
+# LÓGICA DE MODALES + SERVIDOR
 # ==============================================================================
 
 func _set_creations_open(open: bool) -> void:
-	if _creations_overlay == null:
-		return
+	if _creations_overlay == null: return
 	_creations_overlay.visible = open
 	if open:
 		_set_stamps_open(false)
 		_set_missions_open(false)
 		if _world != null and _save_name_input != null:
 			_save_name_input.text = _world.current_project_name
+			if _author_input != null:
+				_author_input.text = _world.current_author
 		_refresh_saved_list()
-		if not _api_origin.is_empty():
-			_fetch_server_list()
+		if not _api_origin.is_empty(): _fetch_server_list()
 
 
 func _set_stamps_open(open: bool) -> void:
-	if _stamps_overlay == null:
-		return
+	if _stamps_overlay == null: return
 	_stamps_overlay.visible = open
 	if open:
 		_set_creations_open(false)
 		_set_missions_open(false)
 		_refresh_stamps_list()
-		if not _api_origin.is_empty():
-			_fetch_server_stamps()
+		if not _api_origin.is_empty(): _fetch_server_stamps()
 
 
 func _set_missions_open(open: bool) -> void:
-	if _missions_overlay == null:
-		return
+	if _missions_overlay == null: return
 	_missions_overlay.visible = open
 	if open:
 		_set_creations_open(false)
@@ -1483,17 +1575,14 @@ func _set_missions_open(open: bool) -> void:
 
 
 func _fetch_server_list() -> void:
-	if _api_origin.is_empty() or _http_list == null:
-		return
+	if _api_origin.is_empty() or _http_list == null: return
 	_http_list.cancel_request()
-	if _sync_status_label != null:
-		_sync_status_label.text = "Sincronizando con servidor..."
+	if _sync_status_label != null: _sync_status_label.text = "Sincronizando con servidor..."
 	_http_list.request(_api_origin + "/api/creations")
 
 
 func _fetch_server_stamps() -> void:
-	if _api_origin.is_empty() or _http_stamps == null:
-		return
+	if _api_origin.is_empty() or _http_stamps == null: return
 	_http_stamps.cancel_request()
 	_http_stamps.request(_api_origin + "/api/stamps")
 
@@ -1507,16 +1596,12 @@ func _on_http_list_completed(result: int, response_code: int, _headers: PackedSt
 				if entry is Dictionary:
 					var d: Dictionary = entry.duplicate()
 					d["source"] = "server"
-					d["size_label"] = "%d×%d×%d" % [
-						int(d.get("size_x", 32)), int(d.get("size_y", 32)), int(d.get("size_z", 32))
-					]
+					d["size_label"] = "%d×%d×%d" % [int(d.get("size_x", 32)), int(d.get("size_y", 32)), int(d.get("size_z", 32))]
 					_server_items.append(d)
-			if _sync_status_label != null:
-				_sync_status_label.text = "Galería de casa conectada (%d)" % _server_items.size()
+			if _sync_status_label != null: _sync_status_label.text = "Galería de casa conectada (%d)" % _server_items.size()
 			_refresh_saved_list()
 			return
-	if _sync_status_label != null:
-		_sync_status_label.text = "Modo local (sin servidor)"
+	if _sync_status_label != null: _sync_status_label.text = "Modo local (sin servidor)"
 
 
 func _on_http_stamps_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -1533,34 +1618,29 @@ func _on_http_stamps_completed(result: int, response_code: int, _headers: Packed
 
 
 func _on_save_pressed() -> void:
-	if _world == null or _save_name_input == null:
-		return
+	if _world == null or _save_name_input == null: return
 	var name_str: String = _save_name_input.text.strip_edges()
-	if name_str.is_empty():
-		name_str = "Mi creación"
+	if name_str.is_empty(): name_str = "Mi creación"
+	var author_str: String = _author_input.text.strip_edges() if _author_input != null else "xtoxicojr"
 
-	# Ocultar el modal 1 frame para sacar la miniatura limpia de la escena 3D
 	_creations_overlay.visible = false
 	await RenderingServer.frame_post_draw
 	var thumb_b64: String = _capture_thumbnail_b64()
 	_creations_overlay.visible = true
 
-	var res: Dictionary = _world.save_creation_as(name_str, thumb_b64)
+	var res: Dictionary = _world.save_creation_as(name_str, thumb_b64, author_str)
 	_refresh_saved_list()
 
 	if res.get("ok", false) and not _api_origin.is_empty() and _http_action != null:
 		var payload: Dictionary = res["payload"]
 		_http_action.cancel_request()
 		_http_action_kind = "save"
-		var headers := PackedStringArray(["Content-Type: application/json"])
-		_http_action.request(_api_origin + "/api/creations", headers, HTTPClient.METHOD_POST, JSON.stringify(payload))
+		_http_action.request(_api_origin + "/api/creations", PackedStringArray(["Content-Type: application/json"]), HTTPClient.METHOD_POST, JSON.stringify(payload))
 
 
 func _on_capture_stamp_pressed() -> void:
-	if _world == null or _stamp_name_input == null:
-		return
-	var name_str: String = _stamp_name_input.text.strip_edges()
-	var cap: Dictionary = StampManager.capture_from_world(name_str, _world)
+	if _world == null or _stamp_name_input == null: return
+	var cap: Dictionary = StampManager.capture_from_world(_stamp_name_input.text.strip_edges(), _world)
 	if not cap.get("ok", false):
 		_show_toast(str(cap.get("error", "No se pudo capturar")))
 		return
@@ -1568,17 +1648,14 @@ func _on_capture_stamp_pressed() -> void:
 	_stamp_name_input.text = ""
 	_show_toast("Estampa guardada: %s (%d×%d×%d)" % [cap["name"], cap["sx"], cap["sy"], cap["sz"]])
 	_refresh_stamps_list()
-
 	if not _api_origin.is_empty() and _http_action != null:
 		_http_action.cancel_request()
 		_http_action_kind = "save_stamp"
-		var headers := PackedStringArray(["Content-Type: application/json"])
-		_http_action.request(_api_origin + "/api/stamps", headers, HTTPClient.METHOD_POST, JSON.stringify(cap))
+		_http_action.request(_api_origin + "/api/stamps", PackedStringArray(["Content-Type: application/json"]), HTTPClient.METHOD_POST, JSON.stringify(cap))
 
 
 func _load_from_server(file_id: String) -> void:
-	if _api_origin.is_empty() or _http_action == null:
-		return
+	if _api_origin.is_empty() or _http_action == null: return
 	_http_action.cancel_request()
 	_http_action_kind = "load"
 	_show_toast("Cargando desde servidor...")
@@ -1586,16 +1663,14 @@ func _load_from_server(file_id: String) -> void:
 
 
 func _delete_from_server(file_id: String) -> void:
-	if _api_origin.is_empty() or _http_action == null:
-		return
+	if _api_origin.is_empty() or _http_action == null: return
 	_http_action.cancel_request()
 	_http_action_kind = "delete"
 	_http_action.request("%s/api/creations/%s" % [_api_origin, file_id], PackedStringArray(), HTTPClient.METHOD_DELETE)
 
 
 func _delete_stamp_from_server(stamp_id: String) -> void:
-	if _api_origin.is_empty() or _http_action == null:
-		return
+	if _api_origin.is_empty() or _http_action == null: return
 	_http_action.cancel_request()
 	_http_action_kind = "delete_stamp"
 	_http_action.request("%s/api/stamps/%s" % [_api_origin, stamp_id], PackedStringArray(), HTTPClient.METHOD_DELETE)
@@ -1605,46 +1680,34 @@ func _on_http_action_completed(result: int, response_code: int, _headers: Packed
 	var kind: String = _http_action_kind
 	_http_action_kind = ""
 	if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
-		if kind == "load":
-			_show_toast("No se pudo cargar del servidor")
+		if kind == "load": _show_toast("No se pudo cargar del servidor")
 		return
-
 	if kind == "save":
 		_show_toast("Guardado en el servidor de casa")
 		_fetch_server_list()
 	elif kind == "delete":
 		_show_toast("Borrado del servidor")
 		_fetch_server_list()
-	elif kind == "save_stamp":
-		_fetch_server_stamps()
-	elif kind == "delete_stamp":
+	elif kind == "save_stamp" or kind == "delete_stamp":
 		_fetch_server_stamps()
 	elif kind == "load":
 		var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 		if parsed is Dictionary and _world != null:
-			var decoded: Dictionary = SaveManager.parse_payload(parsed)
-			if _world.apply_loaded_payload(decoded):
+			if _world.apply_loaded_payload(SaveManager.parse_payload(parsed)):
 				_set_creations_open(false)
 
 
 func _refresh_saved_list() -> void:
-	if _saved_list_vbox == null:
-		return
-	for child in _saved_list_vbox.get_children():
-		child.queue_free()
+	if _saved_list_vbox == null: return
+	for child in _saved_list_vbox.get_children(): child.queue_free()
 
 	var by_id: Dictionary = {}
-	for item in SaveManager.list_creations():
-		by_id[item["id"]] = item
-	for sitem in _server_items:
-		by_id[sitem["id"]] = sitem
+	for item in SaveManager.list_creations(): by_id[item["id"]] = item
+	for sitem in _server_items: by_id[sitem["id"]] = sitem
 
 	var items: Array[Dictionary] = []
-	for k in by_id.keys():
-		items.append(by_id[k])
-	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a.get("timestamp", 0)) > int(b.get("timestamp", 0))
-	)
+	for k in by_id.keys(): items.append(by_id[k])
+	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("timestamp", 0)) > int(b.get("timestamp", 0)))
 
 	if items.is_empty():
 		var empty_lbl := Label.new()
@@ -1658,19 +1721,14 @@ func _refresh_saved_list() -> void:
 		var fid: String = str(item["id"])
 		var src: String = str(item.get("source", "local"))
 		var row_panel := PanelContainer.new()
-		row_panel.add_theme_stylebox_override(
-			"panel",
-			_make_panel_style(Color(0.14, 0.17, 0.24, 0.95), Color(0.28, 0.36, 0.50, 0.50))
-		)
+		row_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.17, 0.24, 0.95), Color(0.28, 0.36, 0.50, 0.50)))
 		_saved_list_vbox.add_child(row_panel)
 
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
 		row_panel.add_child(row)
 
-		# Miniatura de la creación (si existe)
-		var thumb_b64: String = str(item.get("thumbnail", ""))
-		var tex: ImageTexture = SaveManager.decode_thumbnail_texture(thumb_b64)
+		var tex: ImageTexture = SaveManager.decode_thumbnail_texture(str(item.get("thumbnail", "")))
 		if tex != null:
 			var tr := TextureRect.new()
 			tr.texture = tex
@@ -1683,18 +1741,15 @@ func _refresh_saved_list() -> void:
 		info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info_vbox)
 
-		var name_lbl := Label.new()
 		var badge: String = "  [Servidor]" if src == "server" else "  [Local]"
-		name_lbl.text = str(item["name"]) + badge
+		var author_str: String = str(item.get("author", "xtoxicojr"))
+		var name_lbl := Label.new()
+		name_lbl.text = "%s  (por %s)%s" % [str(item["name"]), author_str, badge]
 		name_lbl.add_theme_font_size_override("font_size", 13)
 		info_vbox.add_child(name_lbl)
 
 		var meta_lbl := Label.new()
-		meta_lbl.text = "%s  •  %d vóxeles  •  %s" % [
-			str(item.get("size_label", "32×32×32")),
-			int(item.get("voxel_count", 0)),
-			str(item.get("updated_at", "")),
-		]
+		meta_lbl.text = "%s  •  %d vóxeles  •  %s" % [str(item.get("size_label", "32×32×32")), int(item.get("voxel_count", 0)), str(item.get("updated_at", ""))]
 		meta_lbl.add_theme_font_size_override("font_size", 11)
 		meta_lbl.add_theme_color_override("font_color", Color(0.66, 0.74, 0.86, 0.9))
 		info_vbox.add_child(meta_lbl)
@@ -1703,10 +1758,8 @@ func _refresh_saved_list() -> void:
 		load_btn.text = "Cargar"
 		load_btn.focus_mode = Control.FOCUS_NONE
 		load_btn.pressed.connect(func() -> void:
-			if src == "server":
-				_load_from_server(fid)
-			elif _world != null and _world.load_saved_creation(fid):
-				_set_creations_open(false)
+			if src == "server": _load_from_server(fid)
+			elif _world != null and _world.load_saved_creation(fid): _set_creations_open(false)
 		)
 		row.add_child(load_btn)
 
@@ -1716,8 +1769,7 @@ func _refresh_saved_list() -> void:
 		del_btn.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55, 1.0))
 		del_btn.pressed.connect(func() -> void:
 			SaveManager.delete_creation(fid)
-			if src == "server":
-				_delete_from_server(fid)
+			if src == "server": _delete_from_server(fid)
 			else:
 				_refresh_saved_list()
 				_show_toast("Creación borrada")
@@ -1726,31 +1778,21 @@ func _refresh_saved_list() -> void:
 
 
 func _refresh_stamps_list() -> void:
-	if _stamps_list_vbox == null:
-		return
-	for child in _stamps_list_vbox.get_children():
-		child.queue_free()
+	if _stamps_list_vbox == null: return
+	for child in _stamps_list_vbox.get_children(): child.queue_free()
 
 	var all_stamps: Array[Dictionary] = []
-	for b in StampManager.builtin_stamps():
-		all_stamps.append(b)
-
+	for b in StampManager.builtin_stamps(): all_stamps.append(b)
 	var custom_by_id: Dictionary = {}
-	for l in StampManager.list_local_stamps():
-		custom_by_id[l["id"]] = l
-	for s in _server_stamps:
-		custom_by_id[s["id"]] = s
-	for k in custom_by_id.keys():
-		all_stamps.append(custom_by_id[k])
+	for l in StampManager.list_local_stamps(): custom_by_id[l["id"]] = l
+	for s in _server_stamps: custom_by_id[s["id"]] = s
+	for k in custom_by_id.keys(): all_stamps.append(custom_by_id[k])
 
 	for st in all_stamps:
 		var sid: String = str(st["id"])
 		var src: String = str(st.get("source", "local"))
 		var row_panel := PanelContainer.new()
-		row_panel.add_theme_stylebox_override(
-			"panel",
-			_make_panel_style(Color(0.14, 0.18, 0.24, 0.95), Color(0.28, 0.45, 0.48, 0.55))
-		)
+		row_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.14, 0.18, 0.24, 0.95), Color(0.28, 0.45, 0.48, 0.55)))
 		_stamps_list_vbox.add_child(row_panel)
 
 		var row := HBoxContainer.new()
@@ -1768,10 +1810,7 @@ func _refresh_stamps_list() -> void:
 		info_vbox.add_child(nl)
 
 		var ml := Label.new()
-		ml.text = "Tamaño: %d×%d×%d  •  %d bloques" % [
-			int(st.get("sx", 1)), int(st.get("sy", 1)), int(st.get("sz", 1)),
-			(st.get("cells", []) as Array).size()
-		]
+		ml.text = "Tamaño: %d×%d×%d  •  %d bloques" % [int(st.get("sx", 1)), int(st.get("sy", 1)), int(st.get("sz", 1)), (st.get("cells", []) as Array).size()]
 		ml.add_theme_font_size_override("font_size", 11)
 		ml.add_theme_color_override("font_color", Color(0.68, 0.80, 0.88, 0.9))
 		info_vbox.add_child(ml)
@@ -1793,19 +1832,15 @@ func _refresh_stamps_list() -> void:
 			del_btn.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55, 1.0))
 			del_btn.pressed.connect(func() -> void:
 				StampManager.delete_stamp(sid)
-				if src == "server":
-					_delete_stamp_from_server(sid)
-				else:
-					_refresh_stamps_list()
+				if src == "server": _delete_stamp_from_server(sid)
+				else: _refresh_stamps_list()
 			)
 			row.add_child(del_btn)
 
 
 func _refresh_missions_list() -> void:
-	if _missions_list_vbox == null or _world == null:
-		return
-	for child in _missions_list_vbox.get_children():
-		child.queue_free()
+	if _missions_list_vbox == null or _world == null: return
+	for child in _missions_list_vbox.get_children(): child.queue_free()
 
 	for def in Missions.DEFINITIONS:
 		var mid: String = str(def["id"])
@@ -1851,11 +1886,19 @@ func _refresh_missions_list() -> void:
 # ==============================================================================
 
 func _show_toast(msg: String) -> void:
-	if msg.is_empty() or _toast_panel == null or _toast_label == null:
-		return
+	if msg.is_empty() or _toast_panel == null or _toast_label == null: return
 	_toast_label.text = msg
 	_toast_panel.visible = true
 	_toast_timer = 3.2
+
+
+func _on_camera_mode_changed(mode: int) -> void:
+	if _fly_btn != null:
+		var is_fly: bool = (mode == CameraRig.CAM_FLY)
+		_fly_btn.text = "Volando [Tab]" if is_fly else "Volar [Tab]"
+		_style_active_btn(_fly_btn, is_fly, Color(0.42, 0.96, 0.75, 1.0))
+		if is_fly:
+			_show_toast("Modo Volar: WASD + Q/E + Clic Der para mirar")
 
 
 func _on_mission_completed(title: String, _desc: String) -> void:
@@ -1864,15 +1907,13 @@ func _on_mission_completed(title: String, _desc: String) -> void:
 
 func _on_missions_updated(progress: Dictionary) -> void:
 	if _missions_btn != null:
-		var done: int = Missions.count_completed(progress)
-		_missions_btn.text = "Retos (%d/%d)" % [done, Missions.DEFINITIONS.size()]
+		_missions_btn.text = "Retos (%d/%d)" % [Missions.count_completed(progress), Missions.DEFINITIONS.size()]
 	if _missions_overlay != null and _missions_overlay.visible:
 		_refresh_missions_list()
 
 
 func _on_hover_info_changed(info: Dictionary) -> void:
-	if _inspector_panel == null or _inspector_label == null:
-		return
+	if _inspector_panel == null or _inspector_label == null: return
 	if _photo_mode or not info.get("valid", false):
 		_inspector_panel.visible = false
 		return
@@ -1882,18 +1923,13 @@ func _on_hover_info_changed(info: Dictionary) -> void:
 	var pos: Vector3i = info.get("pos", Vector3i.ZERO)
 	var extra: String = ""
 	var eid: int = int(info.get("element_id", 0))
-	if eid == Elements.GPUMP:
-		extra = "  •  Modo: %s" % (["Atraer", "Elevador ↑", "Repeler", "Eléctrico"][clampi(aux, 0, 3)])
-	elif eid == Elements.MAGNET:
-		extra = "  •  Polo: %s" % ("Repeler" if aux == 1 else "Atraer")
-	elif eid == Elements.SWITCH:
-		extra = "  •  %s" % ("ON" if aux >= 1 else "OFF")
-	elif eid == Elements.LASER:
-		extra = "  •  Dir: %s" % (["+X", "-X", "+Y", "-Y", "+Z", "-Z"][aux % 6])
-	elif eid == Elements.MIRROR:
-		extra = "  •  Reflejo: %d" % (aux % 3)
-	elif eid == Elements.CLONE and aux != 0:
-		extra = "  •  Copia: %s" % Elements.get_element_name(aux)
+	if eid == Elements.GPUMP: extra = "  •  Modo: %s" % (["Atraer", "Elevador ↑", "Repeler", "Eléctrico"][clampi(aux, 0, 3)])
+	elif eid == Elements.MAGNET: extra = "  •  Polo: %s" % ("Repeler" if aux == 1 else "Atraer")
+	elif eid == Elements.SWITCH: extra = "  •  %s" % ("ON" if aux >= 1 else "OFF")
+	elif eid == Elements.LASER or eid == Elements.CANNON: extra = "  •  Dir: %s" % (["+X", "-X", "+Y", "-Y", "+Z", "-Z"][aux % 6])
+	elif eid == Elements.NOTE_BLOCK: extra = "  •  Nota: %s" % Elements.NOTE_NAMES[aux & 7]
+	elif eid == Elements.MIRROR: extra = "  •  Reflejo: %d" % (aux % 3)
+	elif eid == Elements.CLONE and aux != 0: extra = "  •  Copia: %s" % Elements.get_element_name(aux)
 	var lock_prefix: String = "[CURSOR FIJO Y]  " if bool(info.get("locked", false)) else ""
 	_inspector_label.text = "%s%s  •  %.0f °C%s  •  (%d, %d, %d)" % [lock_prefix, ename, t, extra, pos.x, pos.y, pos.z]
 	_inspector_label.add_theme_color_override("font_color", Elements.get_thermal_color(t).lerp(Color.WHITE, 0.35))
@@ -1901,49 +1937,36 @@ func _on_hover_info_changed(info: Dictionary) -> void:
 
 
 func _on_world_resized(_sx: int, sy: int, _sz: int) -> void:
-	if _height_slider != null:
-		_height_slider.max_value = sy - 1
-	if _slice_slider != null:
-		_slice_slider.max_value = sy
-		_slice_slider.set_value_no_signal(sy)
-	if _slice_label != null:
-		_slice_label.text = "Corte Rayos X (altura): %d / %d" % [sy, sy]
+	if _height_slider != null: _height_slider.max_value = sy - 1
+	if _slice_slider != null: _slice_slider.max_value = sy; _slice_slider.set_value_no_signal(sy)
+	if _slice_label != null: _slice_label.text = "Corte Rayos X (altura): %d / %d" % [sy, sy]
 
 
-func _on_stats_changed(count: int) -> void:
-	_voxel_count = count
+func _on_stats_changed(count: int) -> void: _voxel_count = count
 
 
 func _on_project_changed(project_name: String, status_message: String) -> void:
-	if _project_label != null:
-		_project_label.text = "Escena: %s" % project_name
-	if not status_message.is_empty():
-		_show_toast(status_message)
+	if _project_label != null: _project_label.text = "Escena: %s" % project_name
+	if not status_message.is_empty(): _show_toast(status_message)
 
 
 func _on_element_changed(element_id: int) -> void:
-	for id in _element_buttons:
-		_style_active_btn(_element_buttons[id], id == element_id)
+	for id in _element_buttons: _style_active_btn(_element_buttons[id], id == element_id)
 
 
 func _on_tool_mode_changed(mode: int) -> void:
-	for tid in _tool_buttons:
-		_style_active_btn(_tool_buttons[tid], int(tid) == mode)
+	for tid in _tool_buttons: _style_active_btn(_tool_buttons[tid], int(tid) == mode)
 
 
 func _on_brush_size_changed(radius: int) -> void:
-	if _brush_slider != null and int(_brush_slider.value) != radius:
-		_brush_slider.set_value_no_signal(radius)
+	if _brush_slider != null and int(_brush_slider.value) != radius: _brush_slider.set_value_no_signal(radius)
 	var d: int = radius * 2 + 1
-	if _brush_label != null:
-		_brush_label.text = "Radio: %d  (%d×%d×%d)" % [radius, d, d, d]
-	for rad in _brush_preset_buttons:
-		_style_active_btn(_brush_preset_buttons[rad], int(rad) == radius)
+	if _brush_label != null: _brush_label.text = "Radio: %d  (%d×%d×%d)" % [radius, d, d, d]
+	for rad in _brush_preset_buttons: _style_active_btn(_brush_preset_buttons[rad], int(rad) == radius)
 
 
 func _on_brush_shape_changed(shape: int) -> void:
-	for sh in _shape_buttons:
-		_style_active_btn(_shape_buttons[sh], int(sh) == shape)
+	for sh in _shape_buttons: _style_active_btn(_shape_buttons[sh], int(sh) == shape)
 
 
 func _on_brush_overwrite_changed(overwrite: bool) -> void:
@@ -1952,47 +1975,44 @@ func _on_brush_overwrite_changed(overwrite: bool) -> void:
 
 
 func _on_paused_changed(paused: bool) -> void:
-	if _pause_button != null:
-		_pause_button.text = "Seguir [Esp]" if paused else "Pausar [Esp]"
+	if _pause_button != null: _pause_button.text = "Seguir [Esp]" if paused else "Pausar [Esp]"
 
 
 func _on_sim_speed_changed(speed: float) -> void:
-	for spd in _speed_buttons:
-		_style_active_btn(_speed_buttons[spd], is_equal_approx(float(spd), speed))
+	for spd in _speed_buttons: _style_active_btn(_speed_buttons[spd], is_equal_approx(float(spd), speed))
 
 
 func _on_gravity_changed(grav_dir: int) -> void:
-	for g in _gravity_buttons:
-		_style_active_btn(_gravity_buttons[g], int(g) == grav_dir)
+	for g in _gravity_buttons: _style_active_btn(_gravity_buttons[g], int(g) == grav_dir)
+
+
+func _on_weather_changed(weather: int) -> void:
+	for w in _weather_buttons: _style_active_btn(_weather_buttons[w], int(w) == weather, Color(0.38, 0.82, 1.0, 1.0))
+
+
+func _on_visual_style_changed(style: int) -> void:
+	for s in _style_buttons: _style_active_btn(_style_buttons[s], int(s) == style, Color(0.98, 0.84, 0.42, 1.0))
 
 
 func _on_paint_mode_changed(mode: int) -> void:
 	var is_faucet: bool = (mode == VoxelWorld.PAINT_MODE_FAUCET)
-	if _mode_button != null:
-		_mode_button.text = "Modo: Grifo aéreo [M]" if is_faucet else "Modo: Superficie [M]"
-	if _height_slider != null:
-		_height_slider.editable = is_faucet
-	if _height_label != null:
-		_height_label.modulate = Color(1, 1, 1, 1.0 if is_faucet else 0.45)
+	if _mode_button != null: _mode_button.text = "Modo: Grifo aéreo [M]" if is_faucet else "Modo: Superficie [M]"
+	if _height_slider != null: _height_slider.editable = is_faucet
+	if _height_label != null: _height_label.modulate = Color(1, 1, 1, 1.0 if is_faucet else 0.45)
 
 
 func _on_drop_height_changed(h: int) -> void:
-	if _height_slider != null and int(_height_slider.value) != h:
-		_height_slider.set_value_no_signal(h)
-	if _height_label != null:
-		_height_label.text = "Altura grifo (Q/E): %d" % h
+	if _height_slider != null and int(_height_slider.value) != h: _height_slider.set_value_no_signal(h)
+	if _height_label != null: _height_label.text = "Altura grifo (Q/E): %d" % h
 
 
 func _on_slice_y_changed(slice: int) -> void:
-	if _slice_slider != null and int(_slice_slider.value) != slice:
-		_slice_slider.set_value_no_signal(slice)
-	if _slice_label != null and _world != null:
-		_slice_label.text = "Corte Rayos X (altura): %d / %d" % [slice, _world.size_y]
+	if _slice_slider != null and int(_slice_slider.value) != slice: _slice_slider.set_value_no_signal(slice)
+	if _slice_label != null and _world != null: _slice_label.text = "Corte Rayos X (altura): %d / %d" % [slice, _world.size_y]
 
 
 func _on_night_mode_changed(is_night: bool) -> void:
-	if _night_button != null:
-		_night_button.text = "Modo: Noche [L]" if is_night else "Modo: Día [L]"
+	if _night_button != null: _night_button.text = "Modo: Noche [L]" if is_night else "Modo: Día [L]"
 
 
 func _on_thermal_view_changed(enabled: bool) -> void:
@@ -2002,8 +2022,7 @@ func _on_thermal_view_changed(enabled: bool) -> void:
 
 
 func _on_sound_enabled_changed(enabled: bool) -> void:
-	if _sound_button != null:
-		_sound_button.text = "Sonido: ON" if enabled else "Sonido: OFF"
+	if _sound_button != null: _sound_button.text = "Sonido: ON" if enabled else "Sonido: OFF"
 
 
 func _on_cursor_lock_changed(locked: bool) -> void:
