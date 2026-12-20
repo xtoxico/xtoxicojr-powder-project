@@ -54,6 +54,12 @@ const DEFINITIONS: Array[Dictionary] = [
 		"desc": "Enciende un LED RGB con electricidad en Modo Noche.",
 		"target": 1,
 	},
+	{
+		"id": "chemistry_master",
+		"title": "Master de Química",
+		"desc": "Fusiona Oganesón (Og-118) en un Agujero Negro para descubrir una partícula nueva (#119+).",
+		"target": 1,
+	},
 ]
 
 

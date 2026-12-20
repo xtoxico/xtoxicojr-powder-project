@@ -120,6 +120,29 @@ var _update_banner_label: Label
 var _update_progress_bar: ProgressBar
 var _update_now_btn: Button
 
+# Modal «Nombra tu partícula» (#119..#155 privadas) + estante en Tabla Periódica
+var _particle_overlay: ColorRect
+var _particle_serial_label: Label
+var _particle_name_input: LineEdit
+var _particle_sym_input: LineEdit
+var _particle_state_opt: OptionButton
+var _particle_melt_spin: SpinBox
+var _particle_color_preview: ColorRect
+var _particle_color_val: Color = Color(0.45, 0.90, 1.0, 1.0)
+var _particle_cbs: Dictionary = {}
+var _pending_particle_z: int = 119
+var _particle_queue: Array[int] = []
+var _was_paused_before_naming: bool = false
+var _custom_ptable_row: HFlowContainer
+
+# Pantalla de Inicio / Menú Principal
+var _main_menu_overlay: ColorRect
+var _menu_continue_btn: Button
+var _menu_new_box: VBoxContainer
+var _menu_missions_btn: Button
+var _has_started_session: bool = false
+var _paused_before_menu: bool = false
+
 var _api_origin: String = ""
 var _http_list: HTTPRequest
 var _http_action: HTTPRequest
@@ -169,6 +192,8 @@ func _ready() -> void:
 		_world.project_changed.connect(_on_project_changed)
 		_world.mission_completed.connect(_on_mission_completed)
 		_world.missions_updated.connect(_on_missions_updated)
+		_world.new_particle_discovered.connect(_on_new_particle_discovered)
+		_world.custom_elements_changed.connect(_refresh_custom_ptable_shelf)
 
 		_on_world_resized(_world.size_x, _world.size_y, _world.size_z)
 		_on_element_changed(_world.current_element)
@@ -259,11 +284,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_ptable_open(not open_now)
 		elif event.keycode == KEY_ESCAPE:
 			if _photo_mode: _set_photo_mode(false)
+			elif _particle_overlay != null and _particle_overlay.visible: return
 			elif _about_overlay != null and _about_overlay.visible: _set_about_open(false)
 			elif _ptable_overlay != null and _ptable_overlay.visible: _set_ptable_open(false)
 			elif _creations_overlay != null and _creations_overlay.visible: _set_creations_open(false)
 			elif _stamps_overlay != null and _stamps_overlay.visible: _set_stamps_open(false)
 			elif _missions_overlay != null and _missions_overlay.visible: _set_missions_open(false)
+			elif _main_menu_overlay != null and _main_menu_overlay.visible:
+				if _has_started_session:
+					_close_main_menu()
+			else:
+				_open_main_menu()
 
 
 func _make_panel_style(
@@ -333,10 +364,18 @@ func _build_ui() -> void:
 	title_row.add_theme_constant_override("separation", 4)
 	left_vbox.add_child(title_row)
 
+	var menu_btn := Button.new()
+	menu_btn.text = "☰ Menú"
+	menu_btn.add_theme_font_size_override("font_size", 10)
+	menu_btn.focus_mode = Control.FOCUS_NONE
+	menu_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.24, 0.22, 0.42, 0.95), Color(0.62, 0.58, 0.96, 0.95)))
+	menu_btn.pressed.connect(_open_main_menu)
+	title_row.add_child(menu_btn)
+
 	var title := Label.new()
-	title.text = "xtoxicojr powder"
+	title.text = "powder 3D"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_font_size_override("font_size", 14)
 	title.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42, 1.0))
 	title_row.add_child(title)
 
@@ -681,12 +720,14 @@ func _build_ui() -> void:
 	exit_photo_btn.pressed.connect(func() -> void: _set_photo_mode(false))
 	p_row.add_child(exit_photo_btn)
 
+	_build_main_menu_overlay(root)
 	_build_creations_modal(root)
 	_build_stamps_modal(root)
 	_build_missions_modal(root)
 	_build_ptable_modal(root)
 	_build_update_banner(root)
 	_build_about_modal(root)
+	_build_particle_modal(root)
 	_build_splash_overlay(root)
 
 
@@ -743,6 +784,30 @@ func _on_search_changed(query: String) -> void:
 			shown += 1
 			if shown >= 24:
 				break
+	# También buscar en las partículas nuevas privadas (#119..#155)!
+	for ce in CustomElements.list_all():
+		var cz: int = int(ce["z"])
+		var csym: String = str(ce["symbol"]).to_lower()
+		var cname: String = _normalize_search(str(ce["name"]))
+		if cname.contains(q) or csym == q or csym.begins_with(q) or str(cz) == q:
+			var cid: int = CustomElements.z_to_id(cz)
+			var btn := Button.new()
+			btn.custom_minimum_size = Vector2(122, 26)
+			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn.text = "   %s-#%d %s" % [str(ce["symbol"]), cz, str(ce["name"])]
+			btn.add_theme_font_size_override("font_size", 10)
+			btn.focus_mode = Control.FOCUS_NONE
+			btn.pressed.connect(func() -> void:
+				if _world != null: _world.set_element(cid)
+			)
+			var swatch := ColorRect.new()
+			swatch.color = CustomElements.get_color(cz, 0)
+			swatch.position = Vector2(5, 6)
+			swatch.size = Vector2(11, 14)
+			swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn.add_child(swatch)
+			_elem_grid.add_child(btn)
+			_search_chem_buttons.append(btn)
 
 
 func _apply_palette_filter(filter_id: String) -> void:
@@ -1892,6 +1957,20 @@ func _build_ptable_modal(root: Control) -> void:
 		fl.add_theme_color_override("font_color", PeriodicTable.FAMILY_COLORS[fam_i])
 		leg_row.add_child(fl)
 
+	# Estante privado de partículas nuevas descubiertas (#119..#155)
+	vbox.add_child(HSeparator.new())
+	var custom_lbl := Label.new()
+	custom_lbl.text = "Mis Partículas Descubiertas — Privadas en tu equipo (#119–#155, fusiona Og-118 en un Agujero Negro):"
+	custom_lbl.add_theme_font_size_override("font_size", 11)
+	custom_lbl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.36, 1.0))
+	vbox.add_child(custom_lbl)
+
+	_custom_ptable_row = HFlowContainer.new()
+	_custom_ptable_row.add_theme_constant_override("h_separation", 4)
+	_custom_ptable_row.add_theme_constant_override("v_separation", 4)
+	vbox.add_child(_custom_ptable_row)
+	_refresh_custom_ptable_shelf()
+
 
 func _on_ptable_search_changed(query: String) -> void:
 	var q: String = _normalize_search(query)
@@ -2238,8 +2317,11 @@ func _on_mission_completed(title: String, _desc: String) -> void:
 
 
 func _on_missions_updated(progress: Dictionary) -> void:
+	var txt: String = "Retos (%d/%d)" % [Missions.count_completed(progress), Missions.DEFINITIONS.size()]
 	if _missions_btn != null:
-		_missions_btn.text = "Retos (%d/%d)" % [Missions.count_completed(progress), Missions.DEFINITIONS.size()]
+		_missions_btn.text = txt
+	if _menu_missions_btn != null:
+		_menu_missions_btn.text = "🏆  " + txt + " Científicos"
 	if _missions_overlay != null and _missions_overlay.visible:
 		_refresh_missions_list()
 
@@ -2256,7 +2338,9 @@ func _on_hover_info_changed(info: Dictionary) -> void:
 	var extra: String = ""
 	var eid: int = int(info.get("element_id", 0))
 	if eid == Elements.GPUMP: extra = "  •  Modo: %s" % (["Atraer", "Elevador ↑", "Repeler", "Eléctrico"][clampi(aux, 0, 3)])
-	elif eid == Elements.VOID: extra = "  •  Modo: %s" % ("Supermasivo (devora sólidos)" if aux == 1 else "Normal (succión 3D)")
+	elif eid == Elements.VOID: extra = "  •  Nivel %d  •  Energía %d%%" % [clampi(aux, 1, 5), int(round(float(int(info.get("life", 180))) / 255.0 * 100.0))]
+	elif eid == Elements.EVENT_HORIZON: extra = "  •  Horizonte de sucesos"
+	elif eid == Elements.LIGHT_BLOCK: extra = "  •  %s" % ("Anillo de Einstein" if aux >= 1 else "Luz pura")
 	elif eid == Elements.MAGNET: extra = "  •  Polo: %s" % ("Repeler" if aux == 1 else "Atraer")
 	elif eid == Elements.SWITCH: extra = "  •  %s" % ("ON" if aux >= 1 else "OFF")
 	elif eid == Elements.LASER or eid == Elements.CANNON: extra = "  •  Dir: %s" % (["+X", "-X", "+Y", "-Y", "+Z", "-Z"][aux % 6])
@@ -2281,6 +2365,13 @@ func _on_stats_changed(count: int) -> void: _voxel_count = count
 func _on_project_changed(project_name: String, status_message: String) -> void:
 	if _project_label != null: _project_label.text = "Escena: %s" % project_name
 	if not status_message.is_empty(): _show_toast(status_message)
+	# Si cargó/creó escena estando el menú principal abierto (ej. desde Galería/Plantillas), entra al juego!
+	if _main_menu_overlay != null and _main_menu_overlay.visible and (
+		status_message.begins_with("Cargada:") or status_message.begins_with("Plantilla:")
+		or status_message.begins_with("Importada:") or status_message.begins_with("Nuevo mundo")
+	):
+		_has_started_session = true
+		_close_main_menu()
 
 
 func _on_element_changed(element_id: int) -> void:
@@ -2654,3 +2745,500 @@ func _on_up_to_date(ver: String) -> void:
 	if _about_status_label != null:
 		_about_status_label.text = msg
 	_show_toast(msg)
+
+
+# ==============================================================================
+# MODAL «¡NOMBRA TU PARTÍCULA!» (#119..#155 PRIVADAS) + ESTANTE EN TABLA PERIÓDICA
+# ==============================================================================
+
+func _build_particle_modal(root: Control) -> void:
+	_particle_overlay = ColorRect.new()
+	_particle_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_particle_overlay.color = Color(0.02, 0.02, 0.05, 0.82)
+	_particle_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_particle_overlay.visible = false
+	root.add_child(_particle_overlay)
+
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -280
+	panel.offset_right = 280
+	panel.offset_top = -245
+	panel.offset_bottom = 245
+	panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.09, 0.08, 0.16, 0.98), Color(0.98, 0.80, 0.28, 0.95)))
+	_particle_overlay.add_child(panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	panel.add_child(vb)
+
+	var hdr := Label.new()
+	hdr.text = "✨ ¡NOMBRA TU PARTÍCULA! (Master de Química)"
+	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hdr.add_theme_font_size_override("font_size", 16)
+	hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38, 1.0))
+	vb.add_child(hdr)
+
+	_particle_serial_label = Label.new()
+	_particle_serial_label.text = "Número de serie descubierto: #119  •  Guardado en privado en tu equipo"
+	_particle_serial_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_particle_serial_label.add_theme_font_size_override("font_size", 12)
+	_particle_serial_label.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0, 1.0))
+	vb.add_child(_particle_serial_label)
+
+	vb.add_child(HSeparator.new())
+
+	# Nombre + Símbolo
+	var ns_row := HBoxContainer.new()
+	ns_row.add_theme_constant_override("separation", 8)
+	vb.add_child(ns_row)
+
+	_particle_name_input = LineEdit.new()
+	_particle_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_particle_name_input.placeholder_text = "Nombre (ej: Toxicón, Gargantuio...)"
+	_particle_name_input.max_length = 26
+	ns_row.add_child(_particle_name_input)
+
+	_particle_sym_input = LineEdit.new()
+	_particle_sym_input.custom_minimum_size = Vector2(96, 0)
+	_particle_sym_input.placeholder_text = "Símb (Tx)"
+	_particle_sym_input.max_length = 3
+	ns_row.add_child(_particle_sym_input)
+
+	# Estado físico + Punto de fusión °C
+	var st_row := HBoxContainer.new()
+	st_row.add_theme_constant_override("separation", 8)
+	vb.add_child(st_row)
+
+	var st_lbl := Label.new()
+	st_lbl.text = "Estado:"
+	st_row.add_child(st_lbl)
+
+	_particle_state_opt = OptionButton.new()
+	_particle_state_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for sname in CustomElements.STATE_NAMES:
+		_particle_state_opt.add_item(sname)
+	st_row.add_child(_particle_state_opt)
+
+	var ml_lbl := Label.new()
+	ml_lbl.text = "Fusión °C:"
+	st_row.add_child(ml_lbl)
+
+	_particle_melt_spin = SpinBox.new()
+	_particle_melt_spin.min_value = -250
+	_particle_melt_spin.max_value = 3000
+	_particle_melt_spin.step = 10
+	_particle_melt_spin.value = 950
+	st_row.add_child(_particle_melt_spin)
+
+	# Selector de color rápido
+	var col_row := HBoxContainer.new()
+	col_row.add_theme_constant_override("separation", 5)
+	vb.add_child(col_row)
+
+	var clbl := Label.new()
+	clbl.text = "Color:"
+	col_row.add_child(clbl)
+
+	_particle_color_preview = ColorRect.new()
+	_particle_color_preview.custom_minimum_size = Vector2(28, 22)
+	_particle_color_preview.color = _particle_color_val
+	col_row.add_child(_particle_color_preview)
+
+	var preset_colors: Array[Color] = [
+		Color(0.32, 0.92, 1.0), Color(1.0, 0.35, 0.72), Color(1.0, 0.82, 0.22),
+		Color(0.36, 1.0, 0.45), Color(0.68, 0.36, 1.0), Color(1.0, 0.36, 0.16),
+		Color(0.95, 0.97, 1.0), Color(0.24, 0.48, 1.0), Color(0.16, 0.96, 0.76),
+		Color(0.96, 0.18, 0.28),
+	]
+	for pc in preset_colors:
+		var cb := Button.new()
+		cb.custom_minimum_size = Vector2(26, 22)
+		cb.focus_mode = Control.FOCUS_NONE
+		cb.add_theme_stylebox_override("normal", _make_accent_style(pc, Color.WHITE))
+		cb.add_theme_stylebox_override("hover", _make_accent_style(pc.lightened(0.15), Color.WHITE))
+		var chosen: Color = pc
+		cb.pressed.connect(func() -> void:
+			_particle_color_val = chosen
+			if _particle_color_preview != null: _particle_color_preview.color = chosen
+		)
+		col_row.add_child(cb)
+
+	# Propiedades / Poderes
+	var p_lbl := Label.new()
+	p_lbl.text = "Propiedades de tu partícula:"
+	p_lbl.add_theme_font_size_override("font_size", 11)
+	p_lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.98, 1.0))
+	vb.add_child(p_lbl)
+
+	var pgrid := GridContainer.new()
+	pgrid.columns = 2
+	pgrid.add_theme_constant_override("h_separation", 8)
+	pgrid.add_theme_constant_override("v_separation", 4)
+	vb.add_child(pgrid)
+
+	var props_def: Array[Array] = [
+		["emissive", "Brilla en la oscuridad", true],
+		["explosive", "Explosivo", false],
+		["flammable", "Inflamable", false],
+		["radioactive", "Radiactivo (neutrones)", false],
+		["conductive", "Conductor eléctrico", false],
+		["magnetic", "Magnético (Imanes)", false],
+		["acid_proof", "Resistente al ácido", false],
+		["corrosive", "Corrosivo (como ácido)", false],
+	]
+	for pd in props_def:
+		var chk := CheckBox.new()
+		chk.text = str(pd[1])
+		chk.button_pressed = bool(pd[2])
+		chk.focus_mode = Control.FOCUS_NONE
+		pgrid.add_child(chk)
+		_particle_cbs[str(pd[0])] = chk
+
+	vb.add_child(HSeparator.new())
+
+	var save_btn := Button.new()
+	save_btn.text = "Crear y guardar partícula en privado"
+	save_btn.custom_minimum_size = Vector2(0, 34)
+	save_btn.focus_mode = Control.FOCUS_NONE
+	save_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.16, 0.52, 0.32, 0.96), Color(0.42, 0.96, 0.62, 1.0)))
+	save_btn.pressed.connect(_save_named_particle)
+	vb.add_child(save_btn)
+
+
+func _on_new_particle_discovered(serial_z: int) -> void:
+	if CustomElements.has_z(serial_z) or _particle_queue.has(serial_z):
+		return
+	if _particle_overlay != null and _particle_overlay.visible and _pending_particle_z == serial_z:
+		return
+	_particle_queue.append(serial_z)
+	if _particle_overlay != null and not _particle_overlay.visible:
+		_open_next_particle_modal()
+
+
+func _open_next_particle_modal() -> void:
+	if _particle_queue.is_empty() or _particle_overlay == null:
+		return
+	var z: int = _particle_queue.pop_front()
+	if CustomElements.has_z(z):
+		_open_next_particle_modal()
+		return
+	_pending_particle_z = z
+	if _world != null and not _particle_overlay.visible:
+		_was_paused_before_naming = _world.is_paused
+		if not _world.is_paused:
+			_world.toggle_pause()
+
+	_particle_serial_label.text = "Número de serie descubierto: #%d  •  Guardado en privado en tu equipo" % z
+	_particle_name_input.text = ""
+	_particle_sym_input.text = "X%d" % (z - 118)
+	_particle_state_opt.select(CustomElements.CSTATE_POWDER)
+	_particle_melt_spin.value = 950
+	_particle_color_val = Color.from_hsv(fmod(float(z - 118) * 0.19, 1.0), 0.78, 1.0)
+	_particle_color_preview.color = _particle_color_val
+	for k in _particle_cbs:
+		(_particle_cbs[k] as CheckBox).button_pressed = (k == "emissive")
+	_particle_overlay.visible = true
+	_particle_name_input.grab_focus()
+
+
+func _save_named_particle() -> void:
+	var z: int = _pending_particle_z
+	var nm: String = _particle_name_input.text.strip_edges()
+	if nm.is_empty():
+		nm = "Partícula-%d" % z
+	var sym: String = _particle_sym_input.text.strip_edges()
+	if sym.is_empty():
+		sym = nm.substr(0, 2)
+	var entry: Dictionary = {
+		"z": z,
+		"name": nm,
+		"symbol": sym,
+		"color": [_particle_color_val.r, _particle_color_val.g, _particle_color_val.b],
+		"state": _particle_state_opt.selected,
+		"melt_c": float(_particle_melt_spin.value),
+		"emissive": (_particle_cbs["emissive"] as CheckBox).button_pressed,
+		"explosive": (_particle_cbs["explosive"] as CheckBox).button_pressed,
+		"flammable": (_particle_cbs["flammable"] as CheckBox).button_pressed,
+		"radioactive": (_particle_cbs["radioactive"] as CheckBox).button_pressed,
+		"conductive": (_particle_cbs["conductive"] as CheckBox).button_pressed,
+		"magnetic": (_particle_cbs["magnetic"] as CheckBox).button_pressed,
+		"acid_proof": (_particle_cbs["acid_proof"] as CheckBox).button_pressed,
+		"corrosive": (_particle_cbs["corrosive"] as CheckBox).button_pressed,
+	}
+	CustomElements.register_or_update(z, entry, true)
+	if _world != null:
+		_world.notify_custom_elements_updated()
+		_world.set_element(CustomElements.z_to_id(z))
+	_particle_overlay.visible = false
+	_show_toast("¡Partícula creada: %s (%s-#%d)!" % [nm, sym, z])
+
+	if not _particle_queue.is_empty():
+		_open_next_particle_modal()
+	elif _world != null and not _was_paused_before_naming and _world.is_paused:
+		_world.toggle_pause()
+
+
+func _refresh_custom_ptable_shelf() -> void:
+	if _custom_ptable_row == null:
+		return
+	for ch in _custom_ptable_row.get_children():
+		ch.queue_free()
+	var items: Array[Dictionary] = CustomElements.list_all()
+	if items.is_empty():
+		var empty_l := Label.new()
+		empty_l.text = "(Todavía no has descubierto ninguna partícula nueva — ¡alimenta un Agujero Negro con Oganesón Og-118 y déjalo explotar!)"
+		empty_l.add_theme_font_size_override("font_size", 11)
+		empty_l.add_theme_color_override("font_color", Color(0.62, 0.68, 0.78, 0.9))
+		_custom_ptable_row.add_child(empty_l)
+		return
+	for ce in items:
+		var cz: int = int(ce["z"])
+		var cid: int = CustomElements.z_to_id(cz)
+		var col: Color = CustomElements.get_color(cz, 0)
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(72, 42)
+		btn.text = "#%d\n%s" % [cz, str(ce["symbol"])]
+		btn.add_theme_font_size_override("font_size", 10)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_stylebox_override("normal", _make_accent_style(col.darkened(0.55), col))
+		btn.add_theme_stylebox_override("hover", _make_accent_style(col.darkened(0.32), Color.WHITE))
+		btn.pressed.connect(func() -> void:
+			if _world != null: _world.set_element(cid)
+			_set_ptable_open(false)
+			_show_toast("Partícula elegida: %s" % Elements.get_element_name(cid))
+		)
+		var cname_s: String = str(ce["name"])
+		var csym_s: String = str(ce["symbol"])
+		var cst_s: String = CustomElements.STATE_NAMES[clampi(int(ce["state"]), 0, 3)]
+		var cmelt_i: int = int(ce["melt_c"])
+		btn.mouse_entered.connect(func() -> void:
+			if _ptable_info_label != null:
+				_ptable_info_label.text = "[#%d PRIVADA] %s (%s)  •  %s  •  Fusión: %d °C" % [cz, cname_s, csym_s, cst_s, cmelt_i]
+		)
+		_custom_ptable_row.add_child(btn)
+
+
+# ==============================================================================
+# PANTALLA DE INICIO / MENÚ PRINCIPAL
+# ==============================================================================
+
+func _build_main_menu_overlay(root: Control) -> void:
+	_main_menu_overlay = ColorRect.new()
+	_main_menu_overlay.name = "MainMenuOverlay"
+	_main_menu_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_main_menu_overlay.color = Color(0.05, 0.06, 0.10, 0.80)
+	_main_menu_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(_main_menu_overlay)
+
+	var card := PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.offset_left = -265
+	card.offset_right = 265
+	card.offset_top = -310
+	card.offset_bottom = 310
+	card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.96), Color(0.32, 0.72, 0.98, 0.88)))
+	_main_menu_overlay.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	card.add_child(vb)
+
+	# Cabecera con logo del estudio + título
+	var top_box := HBoxContainer.new()
+	top_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	top_box.add_theme_constant_override("separation", 14)
+	vb.add_child(top_box)
+
+	var logo_tr := TextureRect.new()
+	logo_tr.custom_minimum_size = Vector2(124, 124)
+	logo_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	if ResourceLoader.exists("res://assets/team_logo.png"):
+		logo_tr.texture = load("res://assets/team_logo.png")
+	top_box.add_child(logo_tr)
+
+	var title_col := VBoxContainer.new()
+	title_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_col.add_theme_constant_override("separation", 3)
+	top_box.add_child(title_col)
+
+	var t1 := Label.new()
+	t1.text = "xtoxicojr\npowder project"
+	t1.add_theme_font_size_override("font_size", 22)
+	t1.add_theme_color_override("font_color", Color(0.98, 0.84, 0.40, 1.0))
+	title_col.add_child(t1)
+
+	var t2 := Label.new()
+	t2.text = "v%s  •  Sandbox 3D de Físicas y Química" % AppUpdater.APP_VERSION
+	t2.add_theme_font_size_override("font_size", 11)
+	t2.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0, 1.0))
+	title_col.add_child(t2)
+
+	var t3 := Label.new()
+	t3.text = "XtoxicoJr & Xtoxico Team Developer"
+	t3.add_theme_font_size_override("font_size", 10)
+	t3.add_theme_color_override("font_color", Color(0.75, 0.80, 0.90, 0.90))
+	title_col.add_child(t3)
+
+	vb.add_child(HSeparator.new())
+
+	# 1. Continuar partida (solo visible si ya entraste al juego)
+	_menu_continue_btn = Button.new()
+	_menu_continue_btn.text = "▶  Continuar partida"
+	_menu_continue_btn.custom_minimum_size = Vector2(0, 40)
+	_menu_continue_btn.add_theme_font_size_override("font_size", 14)
+	_menu_continue_btn.focus_mode = Control.FOCUS_NONE
+	_menu_continue_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.14, 0.50, 0.30, 0.96), Color(0.38, 0.96, 0.58, 1.0)))
+	_menu_continue_btn.visible = false
+	_menu_continue_btn.pressed.connect(_close_main_menu)
+	vb.add_child(_menu_continue_btn)
+
+	# 2. Nueva partida (despliega selector de tamaño + empezar rápido)
+	var new_btn := Button.new()
+	new_btn.text = "✦  Nueva partida (elegir tamaño)"
+	new_btn.custom_minimum_size = Vector2(0, 38)
+	new_btn.add_theme_font_size_override("font_size", 14)
+	new_btn.focus_mode = Control.FOCUS_NONE
+	new_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.16, 0.40, 0.72, 0.96), Color(0.45, 0.78, 1.0, 1.0)))
+	new_btn.pressed.connect(func() -> void:
+		if _menu_new_box != null:
+			_menu_new_box.visible = not _menu_new_box.visible
+	)
+	vb.add_child(new_btn)
+
+	_menu_new_box = VBoxContainer.new()
+	_menu_new_box.add_theme_constant_override("separation", 4)
+	_menu_new_box.visible = false
+	vb.add_child(_menu_new_box)
+
+	var sz_lbl := Label.new()
+	sz_lbl.text = "Elige el tamaño del mundo 3D:"
+	sz_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sz_lbl.add_theme_font_size_override("font_size", 11)
+	sz_lbl.add_theme_color_override("font_color", Color(0.76, 0.88, 1.0, 1.0))
+	_menu_new_box.add_child(sz_lbl)
+
+	var sz_grid := GridContainer.new()
+	sz_grid.columns = 2
+	sz_grid.add_theme_constant_override("h_separation", 6)
+	sz_grid.add_theme_constant_override("v_separation", 4)
+	_menu_new_box.add_child(sz_grid)
+
+	var presets_menu: Array[Dictionary] = _world.get_map_presets() if _world != null else VoxelWorld.MAP_PRESETS
+	for mp in presets_menu:
+		var msz: Vector3i = mp["size"]
+		var mb := Button.new()
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mb.text = str(mp["name"])
+		mb.add_theme_font_size_override("font_size", 11)
+		mb.focus_mode = Control.FOCUS_NONE
+		mb.pressed.connect(func() -> void:
+			if _world != null:
+				_world.resize_world(msz.x, msz.y, msz.z, false)
+				_world.new_empty_world()
+			_has_started_session = true
+			_menu_new_box.visible = false
+			_close_main_menu()
+		)
+		sz_grid.add_child(mb)
+
+	# 3. Jugar escena de muestra / Cargar creación / Plantillas
+	var demo_btn := Button.new()
+	demo_btn.text = "🧪  Entrar a la escena de muestra"
+	demo_btn.custom_minimum_size = Vector2(0, 36)
+	demo_btn.add_theme_font_size_override("font_size", 13)
+	demo_btn.focus_mode = Control.FOCUS_NONE
+	demo_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.22, 0.28, 0.44, 0.95), Color(0.55, 0.72, 0.96, 0.90)))
+	demo_btn.pressed.connect(func() -> void:
+		_has_started_session = true
+		_close_main_menu()
+	)
+	vb.add_child(demo_btn)
+
+	var load_btn := Button.new()
+	load_btn.text = "📂  Cargar creación guardada / 13 Plantillas"
+	load_btn.custom_minimum_size = Vector2(0, 36)
+	load_btn.add_theme_font_size_override("font_size", 13)
+	load_btn.focus_mode = Control.FOCUS_NONE
+	load_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.18, 0.36, 0.46, 0.95), Color(0.36, 0.85, 0.92, 0.90)))
+	load_btn.pressed.connect(func() -> void:
+		_set_creations_open(true)
+	)
+	vb.add_child(load_btn)
+
+	_menu_missions_btn = Button.new()
+	_menu_missions_btn.text = "🏆  Retos (0/%d) Científicos" % Missions.DEFINITIONS.size()
+	_menu_missions_btn.custom_minimum_size = Vector2(0, 34)
+	_menu_missions_btn.add_theme_font_size_override("font_size", 12)
+	_menu_missions_btn.focus_mode = Control.FOCUS_NONE
+	_menu_missions_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.42, 0.30, 0.12, 0.95), Color(0.96, 0.78, 0.28, 0.95)))
+	_menu_missions_btn.pressed.connect(func() -> void: _set_missions_open(true))
+	vb.add_child(_menu_missions_btn)
+
+	var team_btn := Button.new()
+	team_btn.text = "🚀  Equipo, Créditos y Actualizaciones"
+	team_btn.custom_minimum_size = Vector2(0, 34)
+	team_btn.add_theme_font_size_override("font_size", 12)
+	team_btn.focus_mode = Control.FOCUS_NONE
+	team_btn.pressed.connect(func() -> void: _set_about_open(true))
+	vb.add_child(team_btn)
+
+	if not OS.has_feature("web"):
+		var quit_btn := Button.new()
+		quit_btn.text = "✖  Salir del juego"
+		quit_btn.custom_minimum_size = Vector2(0, 36)
+		quit_btn.add_theme_font_size_override("font_size", 13)
+		quit_btn.focus_mode = Control.FOCUS_NONE
+		quit_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.48, 0.14, 0.18, 0.95), Color(1.0, 0.40, 0.42, 0.95)))
+		quit_btn.pressed.connect(func() -> void: get_tree().quit(0))
+		vb.add_child(quit_btn)
+
+	var foot := Label.new()
+	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var accel_str: String = "Acelerador C++20 (%d hilos)" % _world.get_native_threads() if (_world != null and _world.is_native_accel_active()) else "Modo Web / GDScript"
+	foot.text = "Powered by Godot Engine 4.3  •  %s" % accel_str
+	foot.add_theme_font_size_override("font_size", 10)
+	foot.add_theme_color_override("font_color", Color(0.62, 0.74, 0.88, 0.85))
+	vb.add_child(foot)
+
+	# Al arrancar (no headless), mostrar pantalla de inicio y ocultar paneles del HUD hasta entrar
+	if DisplayServer.get_name() == "headless":
+		_main_menu_overlay.visible = false
+	else:
+		_main_menu_overlay.visible = true
+		for n in _hud_main_nodes:
+			n.visible = false
+		if _world != null and not _world.is_paused:
+			_world.toggle_pause()
+
+
+func _open_main_menu() -> void:
+	if _main_menu_overlay == null:
+		return
+	if _world != null:
+		_paused_before_menu = _world.is_paused
+		if not _world.is_paused:
+			_world.toggle_pause()
+	if _menu_continue_btn != null:
+		_menu_continue_btn.visible = _has_started_session
+	if _menu_new_box != null:
+		_menu_new_box.visible = false
+	for n in _hud_main_nodes:
+		n.visible = false
+	if _inspector_panel != null:
+		_inspector_panel.visible = false
+	_main_menu_overlay.visible = true
+
+
+func _close_main_menu() -> void:
+	if _main_menu_overlay == null:
+		return
+	_main_menu_overlay.visible = false
+	for n in _hud_main_nodes:
+		n.visible = true
+	if _inspector_panel != null:
+		_inspector_panel.visible = false
+	if _world != null and _world.is_paused and not _paused_before_menu:
+		_world.toggle_pause()
+	_paused_before_menu = false

@@ -44,6 +44,8 @@ const NOTE_BLOCK: int = 37
 const DELAY: int = 38
 const NOT_GATE: int = 39
 const CANNON: int = 40
+const EVENT_HORIZON: int = 41
+const LIGHT_BLOCK: int = 42
 
 const AMBIENT_TEMP: float = 22.0
 
@@ -167,9 +169,21 @@ const DATA: Dictionary = {
 	},
 	VOID: {
 		"name": "Agujero N.", "key": "V", "tab": "lab",
-		"category": Category.SPECIAL, "color": Color(0.14, 0.04, 0.22, 1.0), "variation": 0.04,
+		"category": Category.SPECIAL, "color": Color(0.18, 0.04, 0.30, 1.0), "variation": 0.04,
 		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
 		"acid_proof": true, "magnetic": false, "default_temp": 22.0, "conductivity": 0.02,
+	},
+	EVENT_HORIZON: {
+		"name": "Horizonte", "key": "", "tab": "lab",
+		"category": Category.SPECIAL, "color": Color(0.02, 0.01, 0.04, 1.0), "variation": 0.01,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": -260.0, "conductivity": 0.01,
+	},
+	LIGHT_BLOCK: {
+		"name": "Bloque Luz", "key": "", "tab": "lab",
+		"category": Category.SPECIAL, "color": Color(1.0, 0.88, 0.48, 1.0), "variation": 0.10,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 220.0, "conductivity": 0.05,
 	},
 	GPUMP: {
 		"name": "Bomba Grav.", "key": "U", "tab": "lab",
@@ -307,7 +321,7 @@ const DATA: Dictionary = {
 
 const PALETTE_ORDER: Array[int] = [
 	SAND, STONE, WATER, WOOD, FIRE, SMOKE, LAVA, TNT, ICE, SNOW, OIL, GUNPOWDER,
-	ACID, GLASS, NITROGEN, CLONE, VOID, GPUMP, MAGNET, IRON_DUST,
+	ACID, GLASS, NITROGEN, CLONE, VOID, EVENT_HORIZON, LIGHT_BLOCK, GPUMP, MAGNET, IRON_DUST,
 	METAL, SPARK, BATTERY, SWITCH, LED, NOTE_BLOCK, DELAY, NOT_GATE, CANNON,
 	PLUTONIUM, NEUTRON, GRAPHITE, LASER, PHOTON, MIRROR,
 	PLANT, FIREWORK, ANT, VIRUS, CURE,
@@ -366,6 +380,60 @@ static func ensure_luts() -> void:
 			if PeriodicTable.is_ferromagnetic(z): f |= 64
 			_lut_flags[eid] = f
 	_lut_ready = true
+	refresh_custom_luts()
+
+
+static func refresh_custom_luts() -> void:
+	if not _lut_ready:
+		ensure_luts()
+		return
+	CustomElements.ensure_loaded()
+	for z in range(CustomElements.MIN_Z, CustomElements.MAX_Z + 1):
+		var eid: int = CustomElements.z_to_id(z)
+		var e: Dictionary = CustomElements.get_entry(z)
+		_lut_conductivity[eid] = 0.55 if bool(e["conductive"]) else 0.14
+		_lut_default_temp[eid] = 65.0 if bool(e["radioactive"]) else AMBIENT_TEMP
+		var f: int = 1
+		if bool(e["flammable"]): f |= 2
+		if bool(e["explosive"]): f |= 4
+		if bool(e["emissive"]) or bool(e["radioactive"]): f |= 8
+		if bool(e["acid_proof"]): f |= 32
+		if bool(e["magnetic"]): f |= 64
+		_lut_flags[eid] = f
+
+
+static func is_special_block(element_id: int) -> bool:
+	return (
+		element_id == CLONE or element_id == GPUMP or element_id == MAGNET
+		or element_id == BATTERY or element_id == SWITCH or element_id == LED
+		or element_id == LASER or element_id == MIRROR or element_id == CANNON
+		or element_id == NOTE_BLOCK or element_id == DELAY or element_id == NOT_GATE
+	)
+
+
+static func is_blackhole_part(element_id: int) -> bool:
+	return element_id == VOID or element_id == EVENT_HORIZON or element_id == LIGHT_BLOCK
+
+
+static func fusion_next_z(element_id: int) -> int:
+	## Devuelve el número atómico Z resultante de fusionar 2 partículas iguales de element_id.
+	if CustomElements.is_custom_id(element_id):
+		var cz: int = CustomElements.id_to_z(element_id)
+		return mini(cz + 1, CustomElements.MAX_Z)
+	if PeriodicTable.is_chem_id(element_id):
+		return PeriodicTable.id_to_z(element_id) + 1 # Og-118 -> 119!
+	# Mapeo científico de materiales clásicos a su elemento base + 1
+	match element_id:
+		SAND, GLASS, LAVA: return 15     # Si(14) -> P(15)
+		WATER, ICE, SNOW: return 9       # O(8) -> F(9)
+		WOOD, PLANT, OIL, GRAPHITE: return 7 # C(6) -> N(7)
+		STONE: return 21                 # Ca(20) -> Sc(21)
+		IRON_DUST, METAL: return 27      # Fe(26) -> Co(27)
+		NITROGEN, TNT: return 8          # N(7) -> O(8)
+		GUNPOWDER: return 17             # S(16) -> Cl(17)
+		ACID: return 18                  # Cl(17) -> Ar(18)
+		PLUTONIUM: return 95             # Pu(94) -> Am(95)
+		_: return 2                      # H(1) -> He(2)
 
 
 static func is_valid_id(element_id: int) -> bool:
@@ -417,6 +485,19 @@ static func get_thermal_color(temp_c: float) -> Color:
 
 
 static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> Color:
+	if CustomElements.is_custom_id(element_id):
+		var cz: int = CustomElements.id_to_z(element_id)
+		var base_cc: Color = CustomElements.get_color(cz, aux)
+		var off_cc: float = (float(seed_byte) / 255.0 * 2.0 - 1.0) * 0.06
+		var cc := Color(
+			clampf(base_cc.r + off_cc, 0.0, 1.0),
+			clampf(base_cc.g + off_cc, 0.0, 1.0),
+			clampf(base_cc.b + off_cc, 0.0, 1.0),
+			1.0
+		)
+		if temp_c > 450.0:
+			cc = cc.lerp(Color(1.0, 0.32, 0.06, 1.0), clampf((temp_c - 450.0) / 900.0, 0.0, 0.65))
+		return cc
 	if PeriodicTable.is_chem_id(element_id):
 		var z: int = PeriodicTable.id_to_z(element_id)
 		var base_c: Color = PeriodicTable.get_color(z, aux)
@@ -456,7 +537,17 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 	if element_id == NOT_GATE:
 		return Color(1.0, 0.65, 0.22, 1.0) if aux == 0 else Color(0.32, 0.22, 0.18, 1.0)
 	if element_id == VOID:
-		return Color(0.38, 0.06, 0.56, 1.0) if aux == 1 else base
+		# Singularidad: más brillante y violeta-blanco conforme crece de nivel!
+		var lv: int = clampi(aux, 1, 6)
+		return Color(0.18 + lv * 0.08, 0.04 + lv * 0.03, 0.30 + lv * 0.10, 1.0)
+	if element_id == LIGHT_BLOCK:
+		# Disco de acreción / Anillo de Einstein estilo Gargantúa (dorado-ámbar a blanco nuclear)
+		if aux == 2:
+			return Color(1.0, 0.97, 0.86, 1.0) # Halo superior/inferior del Anillo de Einstein (blanco-dorado)
+		if aux == 1:
+			var t_ring: float = float(seed_byte) / 255.0
+			return Color(1.0, 0.52, 0.12, 1.0).lerp(Color(1.0, 0.94, 0.66, 1.0), t_ring) # Disco ecuatorial Gargantúa
+		return Color(1.0, 0.92, 0.62, 1.0)
 	if element_id == GPUMP:
 		if aux == 1: return Color(0.14, 0.88, 0.96, 1.0)
 		if aux == 2: return Color(0.98, 0.36, 0.84, 1.0)
@@ -469,6 +560,8 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 			return base.lerp(DATA[aux]["color"], 0.42)
 		if PeriodicTable.is_chem_id(aux):
 			return base.lerp(PeriodicTable.get_color(PeriodicTable.id_to_z(aux), 0), 0.48)
+		if CustomElements.is_custom_id(aux):
+			return base.lerp(CustomElements.get_color(CustomElements.id_to_z(aux), 0), 0.48)
 	if element_id == FIREWORK:
 		return Color.from_hsv(float(seed_byte) / 255.0, 0.90, 1.0, 1.0)
 
@@ -497,7 +590,13 @@ static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_T
 	if not _lut_ready: ensure_luts()
 	if (_lut_flags[element_id] & 8) != 0:
 		return true
-	if element_id > PeriodicTable.CHEM_BASE:
+	if CustomElements.is_custom_id(element_id):
+		var cz: int = CustomElements.id_to_z(element_id)
+		var ce: Dictionary = CustomElements.get_entry(cz)
+		if bool(ce["emissive"]) or bool(ce["radioactive"]): return true
+		if aux >= 4 and bool(ce["conductive"]): return true
+		return temp_c > 650.0
+	if element_id > PeriodicTable.CHEM_BASE and element_id <= PeriodicTable.CHEM_BASE + PeriodicTable.MAX_Z:
 		var z: int = element_id - PeriodicTable.CHEM_BASE
 		if aux > 0:
 			if PeriodicTable.get_family(z) == PeriodicTable.FAM_NOBLE: return true
@@ -542,6 +641,10 @@ static func is_acid_proof(element_id: int) -> bool:
 
 
 static func get_element_name(element_id: int) -> String:
+	if CustomElements.is_custom_id(element_id):
+		var cz: int = CustomElements.id_to_z(element_id)
+		var ce: Dictionary = CustomElements.get_entry(cz)
+		return "%s (%s-#%d)" % [str(ce["name"]), str(ce["symbol"]), cz]
 	if PeriodicTable.is_chem_id(element_id):
 		var z: int = PeriodicTable.id_to_z(element_id)
 		return "%s (%s-%d)" % [PeriodicTable.get_name(z), PeriodicTable.get_symbol(z), z]

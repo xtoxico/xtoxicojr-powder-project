@@ -119,9 +119,9 @@ func _run_all(scene: Node) -> void:
 			return
 
 	# 7. Auto-actualizador semver
-	if not AppUpdater.is_newer_version("0.8.1", "0.8.0") or not AppUpdater.is_newer_version("v1.0.0", "0.8.0"):
+	if not AppUpdater.is_newer_version("0.9.1", "0.9.0") or not AppUpdater.is_newer_version("v1.0.0", "0.9.0"):
 		_fail("AppUpdater.is_newer_version falló en versión mayor"); return
-	if AppUpdater.is_newer_version("0.8.0", "0.8.0") or AppUpdater.is_newer_version("0.7.9", "0.8.0"):
+	if AppUpdater.is_newer_version("0.9.0", "0.9.0") or AppUpdater.is_newer_version("0.8.9", "0.9.0"):
 		_fail("AppUpdater.is_newer_version falló en versión igual/menor"); return
 	print("[OK] Auto-actualizador SemVer (v%s)" % AppUpdater.APP_VERSION)
 
@@ -130,33 +130,74 @@ func _run_all(scene: Node) -> void:
 
 
 func _run_mechanics_suite(world: VoxelWorld, tag: String) -> bool:
-	# 6a. Agujero Negro atrae y absorbe materia móvil a distancia (radio 6)
+	# 6a. Agujero Negro Gargantúa compuesto: genera Horizonte + Anillo de Einstein y chupa materia + sólidos
 	world.resize_world(32, 32, 32, false)
 	world.clear_world(false)
 	world.set_gravity_dir(0)
 	world.set_reactions_enabled(true)
-	world.set_voxel(16, 16, 16, Elements.VOID, 0)
+	world.set_voxel(16, 16, 16, Elements.VOID, 1)
 	world.paint_brush(Vector3i(11, 16, 16), 1, Elements.SAND, VoxelWorld.BRUSH_SPHERE, false)
+	world.set_voxel(19, 16, 16, Elements.STONE)
+	world.set_voxel(16, 16, 19, Elements.CLONE, 0) # Bloque especial solitario: debe respetarse!
 	var before_sand: int = _count_mat(world, Elements.SAND)
-	for _t in range(25):
+	for _t in range(18):
 		world._simulate_step()
 	var after_sand: int = _count_mat(world, Elements.SAND)
 	if after_sand >= before_sand:
 		_fail("[%s] Agujero Negro no absorbió arena a distancia (antes=%d, después=%d)" % [tag, before_sand, after_sand]); return false
+	if _count_mat(world, Elements.EVENT_HORIZON) < 4 or _count_mat(world, Elements.LIGHT_BLOCK) < 4:
+		_fail("[%s] Agujero Negro Gargantúa no formó Horizonte + Anillo de Einstein" % tag); return false
+	if world.get_voxel(16, 16, 19) != Elements.CLONE:
+		_fail("[%s] Agujero Negro destruyó un Clonador solitario cuando no estaba rodeado" % tag); return false
 
-	# 6b. Agujero Negro Supermasivo devora sólidos cercanos por fuerzas de marea
+	# 6b. Agujero Negro rodeado de bloques especiales: rompe el cerco y SE LOS TRAGA!
 	world.clear_world(false)
 	world.set_voxel(16, 16, 16, Elements.VOID, 1)
-	for x in range(13, 20):
-		for z in range(13, 20):
-			if x != 16 or z != 16:
-				world.set_voxel(x, 16, z, Elements.STONE)
-	var before_stone: int = _count_mat(world, Elements.STONE)
-	for _t in range(35):
+	for off in [Vector3i(2,0,0), Vector3i(-2,0,0), Vector3i(0,2,0), Vector3i(0,-2,0), Vector3i(0,0,2), Vector3i(0,0,-2)]:
+		world.set_voxel(16 + off.x, 16 + off.y, 16 + off.z, Elements.CLONE, 0)
+	for _t in range(16):
 		world._simulate_step()
-	var after_stone: int = _count_mat(world, Elements.STONE)
-	if after_stone >= before_stone - 10:
-		_fail("[%s] Agujero Negro Supermasivo no desgarró sólidos cercanos (antes=%d, después=%d)" % [tag, before_stone, after_stone]); return false
+	if _count_mat(world, Elements.CLONE) >= 6:
+		_fail("[%s] Agujero Negro rodeado de Clonadores no se los tragó" % tag); return false
+
+	# 6b2. Muerte del Agujero Negro con fusión por pares iguales: Og-118 + Og-118 -> #119!
+	world.clear_world(false)
+	CustomElements.delete_z(119, false)
+	var discovered_log: Array[int] = []
+	var disc_cb := func(z: int) -> void: discovered_log.append(z)
+	world.new_particle_discovered.connect(disc_cb)
+	world.set_voxel(16, 16, 16, Elements.VOID, 1)
+	world.life[world._idx(16, 16, 16)] = 4 # A punto de morir tras tragar Og-118
+	world.set_voxel(17, 16, 16, PeriodicTable.z_to_id(118))
+	world.set_voxel(15, 16, 16, PeriodicTable.z_to_id(118))
+	world.set_voxel(16, 17, 16, PeriodicTable.z_to_id(118))
+	world.set_voxel(16, 15, 16, PeriodicTable.z_to_id(118))
+	world._simulate_step() # Traga los 4 Og-118
+	world.life[world._idx(16, 16, 16)] = 2 # Forzar muerte por inanición ahora
+	for _t in range(4):
+		world._simulate_step()
+	world.new_particle_discovered.disconnect(disc_cb)
+	if _count_mat(world, CustomElements.z_to_id(119)) < 1:
+		_fail("[%s] Explosión del Agujero Negro no fusionó Og-118 + Og-118 -> #119" % tag); return false
+	if not discovered_log.has(119):
+		_fail("[%s] No se disparó new_particle_discovered(119) para partícula nueva" % tag); return false
+	# Registrar #119 y verificar que la 2ª vez NO dispara de nuevo new_particle_discovered
+	CustomElements.register_or_update(119, {"name": "Testonio", "symbol": "Ts", "state": 1, "emissive": true}, false)
+	world.notify_custom_elements_updated()
+	discovered_log.clear()
+	world.new_particle_discovered.connect(disc_cb)
+	world.clear_world(false)
+	world.set_voxel(16, 16, 16, Elements.VOID, 1)
+	world.set_voxel(17, 16, 16, PeriodicTable.z_to_id(118))
+	world.set_voxel(15, 16, 16, PeriodicTable.z_to_id(118))
+	world._simulate_step()
+	world.life[world._idx(16, 16, 16)] = 2
+	for _t in range(4):
+		world._simulate_step()
+	world.new_particle_discovered.disconnect(disc_cb)
+	if discovered_log.has(119):
+		_fail("[%s] Se disparó el modal de nombrado aunque #119 ya existía" % tag); return false
+	CustomElements.delete_z(119, false)
 
 	# 6c. Láser (Fotón) atraviesa pared de vidrio de 3 bloques de grosor
 	world.clear_world(false)
@@ -190,6 +231,8 @@ func _run_mechanics_suite(world: VoxelWorld, tag: String) -> bool:
 	world.set_gravity_dir(0)
 	world.set_voxel(10, 10, 10, PeriodicTable.z_to_id(8)) # O
 	world.set_voxel(11, 10, 10, PeriodicTable.z_to_id(1)) # H
+	world.set_voxel(10, 11, 10, PeriodicTable.z_to_id(1)) # H
+	world.set_voxel(10, 9, 10, PeriodicTable.z_to_id(1))  # H
 	world.set_voxel(9, 10, 10, Elements.FIRE)
 	world._simulate_step()
 	if _count_mat(world, Elements.WATER) < 1:

@@ -285,11 +285,14 @@ enum ElemID : uint8_t {
     E_GRAPHITE = 25, E_LASER = 26, E_PHOTON = 27, E_MIRROR = 28, E_BATTERY = 29,
     E_SWITCH = 30, E_LED = 31, E_SNOW = 32, E_FIREWORK = 33, E_ANT = 34,
     E_VIRUS = 35, E_CURE = 36, E_NOTE_BLOCK = 37, E_DELAY = 38, E_NOT_GATE = 39,
-    E_CANNON = 40
+    E_CANNON = 40, E_EVENT_HORIZON = 41, E_LIGHT_BLOCK = 42
 };
 
 static constexpr uint8_t CHEM_BASE = 100;
 static constexpr uint8_t CHEM_MAX_Z = 118;
+static constexpr uint8_t CUSTOM_MIN_Z = 119;
+static constexpr uint8_t CUSTOM_MAX_Z = 155;
+static constexpr int CUSTOM_SLOTS = 37;
 static constexpr float AMBIENT_TEMP = 22.0f;
 
 enum ChemFam : uint8_t {
@@ -345,7 +348,7 @@ struct ClassicMeta {
     bool magnetic;
 };
 
-static constexpr ClassicMeta CLASSIC_META[41] = {
+static constexpr ClassicMeta CLASSIC_META[43] = {
     {{0.25f,0.25f,0.28f,1.0f}, 0.00f,  22.0f, 0.05f, false, false, false, false, true,  false}, // 0 EMPTY
     {{0.92f,0.78f,0.42f,1.0f}, 0.08f,  22.0f, 0.14f, false, false, false, false, false, false}, // 1 SAND
     {{0.50f,0.53f,0.58f,1.0f}, 0.07f,  22.0f, 0.16f, false, false, false, false, false, false}, // 2 STONE
@@ -358,7 +361,7 @@ static constexpr ClassicMeta CLASSIC_META[41] = {
     {{0.64f,0.89f,0.98f,1.0f}, 0.05f, -18.0f, 0.22f, false, false, false, false, false, false}, // 9 ICE
     {{0.22f,0.72f,0.28f,1.0f}, 0.10f,  22.0f, 0.10f, true,  false, false, false, false, false}, // 10 PLANT
     {{0.98f,0.84f,0.16f,1.0f}, 0.05f,  22.0f, 0.05f, false, false, true,  false, true,  false}, // 11 CLONE
-    {{0.14f,0.04f,0.22f,1.0f}, 0.04f,  22.0f, 0.02f, false, false, true,  false, true,  false}, // 12 VOID
+    {{0.18f,0.04f,0.30f,1.0f}, 0.04f,  22.0f, 0.02f, false, false, true,  false, true,  false}, // 12 VOID
     {{0.42f,0.98f,0.18f,1.0f}, 0.10f,  35.0f, 0.20f, false, false, true,  false, true,  false}, // 13 ACID
     {{0.70f,0.92f,0.98f,0.36f},0.03f,  22.0f, 0.10f, false, false, false, true,  true,  false}, // 14 GLASS
     {{0.62f,0.67f,0.74f,1.0f}, 0.05f,  22.0f, 0.55f, false, false, false, false, false, false}, // 15 METAL
@@ -387,12 +390,18 @@ static constexpr ClassicMeta CLASSIC_META[41] = {
     {{0.28f,0.62f,0.88f,1.0f}, 0.03f,  22.0f, 0.20f, false, false, false, false, true,  false}, // 38 DELAY
     {{0.95f,0.48f,0.18f,1.0f}, 0.03f,  22.0f, 0.20f, false, false, false, false, true,  false}, // 39 NOT_GATE
     {{0.26f,0.28f,0.36f,1.0f}, 0.03f,  22.0f, 0.30f, false, false, false, false, true,  false}, // 40 CANNON
+    {{0.02f,0.01f,0.04f,1.0f}, 0.01f,-260.0f, 0.01f, false, false, false, false, true,  false}, // 41 EVENT_HORIZON
+    {{1.00f,0.88f,0.48f,1.0f}, 0.10f, 220.0f, 0.05f, false, false, true,  false, true,  false}, // 42 LIGHT_BLOCK
 };
 
 struct LUT256 {
     float conductivity[256];
     float default_temp[256];
     RGBA chem_base_color[119]; // 1..118
+    RGBA custom_color[CUSTOM_SLOTS];
+    uint8_t custom_state[CUSTOM_SLOTS];
+    uint8_t custom_flags[CUSTOM_SLOTS]; // bit0=emiss,1=expl,2=flam,3=radio,4=cond,5=mag,6=acid_proof,7=corrosive
+    float custom_melt[CUSTOM_SLOTS];
     bool flammable[256];
     bool explosive[256];
     bool acid_proof[256];
@@ -408,7 +417,7 @@ struct LUT256 {
             flammable[i] = explosive[i] = acid_proof[i] = magnetic[i] = false;
             emissive_base[i] = translucent[i] = mobile[i] = false;
         }
-        for (int i = 0; i <= 40; ++i) {
+        for (int i = 0; i <= 42; ++i) {
             const auto &m = CLASSIC_META[i];
             conductivity[i] = m.conductivity;
             default_temp[i] = m.default_temp;
@@ -418,6 +427,13 @@ struct LUT256 {
             magnetic[i] = m.magnetic;
             emissive_base[i] = m.emissive;
             translucent[i] = m.translucent;
+        }
+        for (int s = 0; s < CUSTOM_SLOTS; ++s) {
+            custom_state[s] = 1;
+            custom_flags[s] = 1;
+            custom_color[s] = {0.82f, 0.42f, 1.0f, 1.0f};
+            custom_melt[s] = 1200.0f;
+            emissive_base[CHEM_BASE + CUSTOM_MIN_Z + s] = true;
         }
         const uint8_t mob[] = {
             E_SAND, E_SNOW, E_WATER, E_OIL, E_LAVA, E_ACID, E_GUNPOWDER,
@@ -464,10 +480,86 @@ struct LUT256 {
     }
 };
 
-static const LUT256 g_lut;
+static LUT256 g_lut;
 
 static inline bool is_chem(uint8_t mat) { return mat > CHEM_BASE && mat <= CHEM_BASE + CHEM_MAX_Z; }
+static inline bool is_custom(uint8_t mat) { return mat >= CHEM_BASE + CUSTOM_MIN_Z; }
 static inline int chem_z(uint8_t mat) { return int(mat) - CHEM_BASE; }
+static inline int custom_slot(uint8_t mat) { return int(mat) - (CHEM_BASE + CUSTOM_MIN_Z); }
+static inline bool is_special_block(uint8_t mat) {
+    return mat == E_CLONE || mat == E_GPUMP || mat == E_MAGNET || mat == E_BATTERY ||
+           mat == E_SWITCH || mat == E_LED || mat == E_LASER || mat == E_MIRROR ||
+           mat == E_CANNON || mat == E_NOTE_BLOCK || mat == E_DELAY || mat == E_NOT_GATE;
+}
+static inline bool is_blackhole_part(uint8_t mat) {
+    return mat == E_VOID || mat == E_EVENT_HORIZON || mat == E_LIGHT_BLOCK;
+}
+static inline int fusion_next_z(uint8_t mat) {
+    if (is_custom(mat)) {
+        int cz = chem_z(mat);
+        return cz < CUSTOM_MAX_Z ? (cz + 1) : CUSTOM_MAX_Z;
+    }
+    if (is_chem(mat)) return chem_z(mat) + 1;
+    switch (mat) {
+        case E_SAND: case E_GLASS: case E_LAVA: return 15;
+        case E_WATER: case E_ICE: case E_SNOW: return 9;
+        case E_WOOD: case E_PLANT: case E_OIL: case E_GRAPHITE: return 7;
+        case E_STONE: return 21;
+        case E_IRON_DUST: case E_METAL: return 27;
+        case E_NITROGEN: case E_TNT: return 8;
+        case E_GUNPOWDER: return 17;
+        case E_ACID: return 18;
+        case E_PLUTONIUM: return 95;
+        default: return 2;
+    }
+}
+static void sync_custom_luts(const GDDictionary &params) {
+    GDVariant vs{}, vf{}, vc{}, vm{};
+    if (!dict_get_variant(params, "custom_states", vs)) return;
+    bool ok_f = dict_get_variant(params, "custom_flags", vf);
+    bool ok_c = dict_get_variant(params, "custom_colors", vc);
+    bool ok_m = dict_get_variant(params, "custom_melts", vm);
+    if (ok_f && ok_c && ok_m &&
+        g_api.variant_get_type(&vs) == GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY &&
+        g_api.variant_get_type(&vf) == GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY &&
+        g_api.variant_get_type(&vc) == GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY &&
+        g_api.variant_get_type(&vm) == GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY) {
+        int64_t ns = variant_packed_size(vs);
+        int64_t nf = variant_packed_size(vf);
+        int64_t nc = variant_packed_size(vc);
+        int64_t nm = variant_packed_size(vm);
+        if (ns >= CUSTOM_SLOTS && nf >= CUSTOM_SLOTS && nc >= CUSTOM_SLOTS * 3 && nm >= CUSTOM_SLOTS) {
+            GDPacked ps{}, pf{}, pc{}, pm{};
+            g_api.to_pba(&ps, &vs); g_api.to_pba(&pf, &vf);
+            g_api.to_pf32(&pc, &vc); g_api.to_pf32(&pm, &vm);
+            const uint8_t *st = g_api.pba_index_const(&ps, 0);
+            const uint8_t *fl = g_api.pba_index_const(&pf, 0);
+            const float *co = g_api.pf32_index_const(&pc, 0);
+            const float *me = g_api.pf32_index_const(&pm, 0);
+            for (int s = 0; s < CUSTOM_SLOTS; ++s) {
+                int id = CHEM_BASE + CUSTOM_MIN_Z + s;
+                uint8_t f = fl[s];
+                g_lut.custom_state[s] = st[s];
+                g_lut.custom_flags[s] = f;
+                g_lut.custom_color[s] = {co[s * 3], co[s * 3 + 1], co[s * 3 + 2], 1.0f};
+                g_lut.custom_melt[s] = me[s];
+                g_lut.emissive_base[id] = ((f & 1) != 0) || ((f & 8) != 0);
+                g_lut.explosive[id]     = (f & 2) != 0;
+                g_lut.flammable[id]     = (f & 4) != 0;
+                g_lut.conductivity[id]  = ((f & 16) != 0) ? 0.55f : 0.14f;
+                g_lut.magnetic[id]      = (f & 32) != 0;
+                g_lut.acid_proof[id]    = (f & 64) != 0;
+                g_lut.default_temp[id]  = ((f & 8) != 0) ? 65.0f : AMBIENT_TEMP;
+            }
+            g_api.dtor_pba(&ps); g_api.dtor_pba(&pf);
+            g_api.dtor_pf32(&pc); g_api.dtor_pf32(&pm);
+        }
+    }
+    g_api.variant_destroy(&vs);
+    if (ok_f) g_api.variant_destroy(&vf);
+    if (ok_c) g_api.variant_destroy(&vc);
+    if (ok_m) g_api.variant_destroy(&vm);
+}
 static inline bool is_radioactive_z(int z) { return z >= 84 || z == 43 || z == 61; }
 static inline bool is_conductive_z(int z) {
     uint8_t fam = CHEM_TABLE[z - 1].fam;
@@ -526,6 +618,11 @@ static inline RGBA get_thermal_color(float temp_c) {
 
 static inline bool is_emissive_cell(uint8_t mat, uint8_t aux, float temp_c) {
     if (g_lut.emissive_base[mat]) return true;
+    if (is_custom(mat)) {
+        int s = custom_slot(mat);
+        if (aux >= 4 && (g_lut.custom_flags[s] & 16) != 0) return true;
+        return temp_c > 650.0f;
+    }
     if (is_chem(mat)) {
         int z = chem_z(mat);
         if (aux > 0) {
@@ -545,6 +642,21 @@ static inline bool is_emissive_cell(uint8_t mat, uint8_t aux, float temp_c) {
 }
 
 static inline RGBA get_voxel_color(uint8_t mat, uint8_t seed_byte, uint8_t aux, float temp_c) {
+    if (is_custom(mat)) {
+        int s = custom_slot(mat);
+        RGBA base_c = ((g_lut.custom_flags[s] & 16) != 0 && aux >= 4) ? RGBA{1.0f, 0.94f, 0.35f, 1.0f} : g_lut.custom_color[s];
+        float off_c = (float(seed_byte) * (2.0f / 255.0f) - 1.0f) * 0.06f;
+        RGBA c = {
+            clampf_fast(base_c.r + off_c, 0.0f, 1.0f),
+            clampf_fast(base_c.g + off_c, 0.0f, 1.0f),
+            clampf_fast(base_c.b + off_c, 0.0f, 1.0f),
+            1.0f
+        };
+        if (temp_c > 450.0f) {
+            c = lerp_rgba(c, {1.0f, 0.32f, 0.06f, 1.0f}, clampf_fast((temp_c - 450.0f) / 900.0f, 0.0f, 0.65f));
+        }
+        return c;
+    }
     if (is_chem(mat)) {
         int z = chem_z(mat);
         uint8_t fam = CHEM_TABLE[z - 1].fam;
@@ -576,7 +688,7 @@ static inline RGBA get_voxel_color(uint8_t mat, uint8_t seed_byte, uint8_t aux, 
         return c;
     }
 
-    const ClassicMeta &info = (mat <= 40) ? CLASSIC_META[mat] : CLASSIC_META[0];
+    const ClassicMeta &info = (mat <= 42) ? CLASSIC_META[mat] : CLASSIC_META[0];
     RGBA base = info.color;
 
     if (mat == E_METAL && aux >= 4) return {1.0f, 0.94f, 0.35f, 1.0f};
@@ -587,7 +699,15 @@ static inline RGBA get_voxel_color(uint8_t mat, uint8_t seed_byte, uint8_t aux, 
     if (mat == E_NOTE_BLOCK) return from_hsv(float(aux & 7) / 8.0f, 0.80f, aux >= 8 ? 1.0f : 0.72f);
     if (mat == E_DELAY) return aux > 0 ? RGBA{0.25f, 0.95f, 1.0f, 1.0f} : base;
     if (mat == E_NOT_GATE) return aux == 0 ? RGBA{1.0f, 0.65f, 0.22f, 1.0f} : RGBA{0.32f, 0.22f, 0.18f, 1.0f};
-    if (mat == E_VOID) return aux == 1 ? RGBA{0.38f, 0.06f, 0.56f, 1.0f} : base;
+    if (mat == E_VOID) {
+        int lv = aux < 1 ? 1 : (aux > 6 ? 6 : aux);
+        return {0.18f + lv * 0.08f, 0.04f + lv * 0.03f, 0.30f + lv * 0.10f, 1.0f};
+    }
+    if (mat == E_LIGHT_BLOCK) {
+        if (aux == 2) return {1.0f, 0.97f, 0.86f, 1.0f};
+        if (aux == 1) return lerp_rgba({1.0f, 0.52f, 0.12f, 1.0f}, {1.0f, 0.94f, 0.66f, 1.0f}, float(seed_byte) / 255.0f);
+        return {1.0f, 0.92f, 0.62f, 1.0f};
+    }
     if (mat == E_GPUMP) {
         if (aux == 1) return {0.14f, 0.88f, 0.96f, 1.0f};
         if (aux == 2) return {0.98f, 0.36f, 0.84f, 1.0f};
@@ -596,8 +716,9 @@ static inline RGBA get_voxel_color(uint8_t mat, uint8_t seed_byte, uint8_t aux, 
     }
     if (mat == E_MAGNET) return aux == 1 ? RGBA{0.18f, 0.54f, 1.0f, 1.0f} : base;
     if (mat == E_CLONE && aux != E_EMPTY) {
-        if (aux <= 40) return lerp_rgba(base, CLASSIC_META[aux].color, 0.42f);
+        if (aux <= 42) return lerp_rgba(base, CLASSIC_META[aux].color, 0.42f);
         if (is_chem(aux)) return lerp_rgba(base, g_lut.chem_base_color[chem_z(aux)], 0.48f);
+        if (is_custom(aux)) return lerp_rgba(base, g_lut.custom_color[custom_slot(aux)], 0.48f);
     }
     if (mat == E_FIREWORK) return from_hsv(float(seed_byte) / 255.0f, 0.90f, 1.0f);
 
@@ -668,7 +789,9 @@ struct TickEvents {
     int m_laser = 0;
     int m_gravity = 0;
     int m_magnet = 0;
+    float exp_intensity = 0.0f;
     std::vector<PendingExp> exps;
+    std::vector<int32_t> discovered_z;
 
     void merge(const TickEvents &o) {
         dirty = dirty || o.dirty;
@@ -682,8 +805,13 @@ struct TickEvents {
         m_laser += o.m_laser;
         m_gravity += o.m_gravity;
         m_magnet += o.m_magnet;
+        if (o.exp_intensity > exp_intensity) exp_intensity = o.exp_intensity;
         for (const auto &e : o.exps) {
             if (exps.size() < 28) exps.push_back(e);
+        }
+        for (int32_t dz : o.discovered_z) {
+            if (std::find(discovered_z.begin(), discovered_z.end(), dz) == discovered_z.end())
+                discovered_z.push_back(dz);
         }
     }
 };
@@ -713,6 +841,14 @@ public:
         float *temp;
         uint8_t *layer_active;
         uint8_t *updated;
+        int32_t *bh_stomach;
+
+        inline void record_bh_eaten(uint8_t mat) const {
+            if (bh_stomach && mat > 0 && !is_blackhole_part(mat)) {
+                #pragma omp atomic
+                bh_stomach[mat] += 1;
+            }
+        }
 
         inline int idx(int x, int y, int z) const { return x + z * sx + y * stride_y; }
         inline bool in_bounds(int x, int y, int z) const {
@@ -734,6 +870,7 @@ public:
             else if (mat == E_NEUTRON) aux[i] = static_cast<uint8_t>(rng.next_u32() % 6);
             else if (mat == E_ANT) aux[i] = static_cast<uint8_t>(rng.next_u32() & 3);
             else if (mat == E_NOTE_BLOCK) aux[i] = static_cast<uint8_t>(rng.next_u32() & 7);
+            else if (mat == E_VOID) aux[i] = 1;
             else aux[i] = 0;
 
             switch (mat) {
@@ -744,6 +881,8 @@ public:
                 case E_NEUTRON:  life[i] = static_cast<uint8_t>(rng.range(36, 72)); break;
                 case E_PHOTON:   life[i] = 48; break;
                 case E_FIREWORK: life[i] = static_cast<uint8_t>(rng.range(14, 24)); break;
+                case E_VOID:     life[i] = 180; break;
+                case E_EVENT_HORIZON: life[i] = 6; break;
                 default:         life[i] = 0; break;
             }
             mark_layer_near(y);
@@ -780,7 +919,12 @@ public:
     }
 
     static inline bool is_mobile_cell(const SimCtx &c, uint8_t mat, int idx_cell) {
-        if (mat <= 40) return g_lut.mobile[mat];
+        if (mat <= 42) return g_lut.mobile[mat];
+        if (is_custom(mat)) {
+            int s = custom_slot(mat);
+            if (g_lut.custom_state[s] != 0) return true;
+            return c.reactions_enabled && c.temp[idx_cell] >= g_lut.custom_melt[s];
+        }
         if (is_chem(mat)) {
             int z = chem_z(mat);
             uint8_t st = CHEM_TABLE[z - 1].state;
@@ -791,12 +935,16 @@ public:
     }
 
     static inline bool is_void_indestructible(uint8_t mat) {
-        return mat == E_EMPTY || mat == E_VOID || mat == E_CLONE || mat == E_GPUMP || mat == E_MAGNET;
+        return mat == E_EMPTY || is_blackhole_part(mat) || is_special_block(mat);
     }
 
     static inline bool is_powder_sinkable(uint8_t mat) {
         if (mat == E_WATER || mat == E_OIL || mat == E_SMOKE || mat == E_LAVA ||
             mat == E_ACID || mat == E_NITROGEN || mat == E_CURE || mat == E_FIRE) return true;
+        if (is_custom(mat)) {
+            uint8_t st = g_lut.custom_state[custom_slot(mat)];
+            return st == 2 || st == 3;
+        }
         if (is_chem(mat)) return CHEM_TABLE[chem_z(mat) - 1].state == STATE_GAS;
         return false;
     }
@@ -807,11 +955,12 @@ public:
             if (!c.in_bounds(tx, ty, tz)) return false;
             int ti = c.idx(tx, ty, tz);
             uint8_t tmat = c.grid[ti];
-            if (tmat == E_EMPTY) {
+            if (tmat == E_EMPTY || (absorb_void && tmat == E_LIGHT_BLOCK && c.aux[ti] >= 1)) {
                 c.move_cell(pi, ti, ty, ev);
                 return true;
             }
-            if (absorb_void && tmat == E_VOID) {
+            if (absorb_void && (tmat == E_VOID || tmat == E_EVENT_HORIZON)) {
+                c.record_bh_eaten(c.grid[pi]);
                 c.grid[pi] = E_EMPTY; c.life[pi] = 0; c.aux[pi] = 0; c.temp[pi] = AMBIENT_TEMP;
                 c.updated[pi] = 1; c.mark_layer_near(py); ev.dirty = true;
                 return true;
@@ -884,6 +1033,7 @@ public:
             if (nmat == E_DELAY && c.aux[ni] == 2) return true;
             if (nmat == E_NOT_GATE && c.aux[ni] == 0) return true;
             if (is_chem(nmat) && is_conductive_z(chem_z(nmat)) && c.aux[ni] >= 3) return true;
+            if (is_custom(nmat) && (g_lut.custom_flags[custom_slot(nmat)] & 16) != 0 && c.aux[ni] >= 3) return true;
         }
         return false;
     }
@@ -984,7 +1134,15 @@ public:
                     }
                     break;
                 default:
-                    if (is_chem(nmat)) {
+                    if (is_custom(nmat)) {
+                        uint8_t cf = g_lut.custom_flags[custom_slot(nmat)];
+                        if ((cf & 16) != 0 && c.aux[ni] == 0) {
+                            c.aux[ni] = 5; c.updated[ni] = 1; ev.dirty = true;
+                        } else if (from_metal && c.reactions_enabled && (cf & 2) != 0) {
+                            c.grid[ni] = E_FIRE; c.life[ni] = 16;
+                            queue_exp(ev, nx, ny, nz, 3); c.updated[ni] = 1;
+                        }
+                    } else if (is_chem(nmat)) {
                         int cz = chem_z(nmat);
                         if (is_conductive_z(cz) && c.aux[ni] == 0) {
                             c.aux[ni] = 5; c.updated[ni] = 1; ev.dirty = true;
@@ -1339,6 +1497,60 @@ public:
         }
     }
 
+    static void step_custom(const SimCtx &c, int x, int y, int z, int i, uint8_t mat, FastRNG &rng, TickEvents &ev) {
+        int s = custom_slot(mat);
+        uint8_t st = g_lut.custom_state[s];
+        uint8_t cf = g_lut.custom_flags[s];
+        float melt_c = g_lut.custom_melt[s];
+
+        if (c.aux[i] > 0 && (cf & 16) != 0) {
+            if (c.aux[i] >= 5) energize_neighbors(c, x, y, z, true, rng, ev);
+            c.aux[i] -= 1; ev.dirty = true;
+        }
+        if (c.reactions_enabled) {
+            if ((cf & 8) != 0 && rng.next_f() < 0.022f) {
+                int rd = int(rng.next_u32() % 6);
+                int nx = x + DIR6[rd][0], ny = y + DIR6[rd][1], nz = z + DIR6[rd][2];
+                if (c.in_bounds(nx, ny, nz) && c.grid[c.idx(nx, ny, nz)] == E_EMPTY) {
+                    c.set_voxel(nx, ny, nz, E_NEUTRON, rd, rng, ev);
+                    c.updated[c.idx(nx, ny, nz)] = 1;
+                }
+            }
+            if ((cf & 128) != 0 && rng.next_f() < 0.22f) {
+                int k = int(rng.next_u32() % 6);
+                int nx = x + DIR6[k][0], ny = y + DIR6[k][1], nz = z + DIR6[k][2];
+                if (c.in_bounds(nx, ny, nz)) {
+                    int ni = c.idx(nx, ny, nz);
+                    uint8_t nm = c.grid[ni];
+                    if (nm != E_EMPTY && nm != mat && !g_lut.acid_proof[nm]) {
+                        bool mk_s = rng.next_f() < 0.45f;
+                        c.grid[ni] = mk_s ? E_SMOKE : E_EMPTY;
+                        c.life[ni] = mk_s ? static_cast<uint8_t>(rng.range(14, 30)) : 0;
+                        c.updated[ni] = 1;
+                        if (rng.next_f() < 0.45f) { c.grid[i] = E_EMPTY; c.life[i] = 0; }
+                        ev.dirty = true; ev.sfx_mask |= 4;
+                        return;
+                    }
+                }
+            }
+        }
+        if (st == 3) {
+            int dx = rng.range(-1, 1), dy = rng.range(-1, 1), dz = rng.range(-1, 1);
+            int nx = x + dx, ny = y + dy, nz = z + dz;
+            if (c.in_bounds(nx, ny, nz) && c.grid[c.idx(nx, ny, nz)] == E_EMPTY) {
+                c.move_cell(i, c.idx(nx, ny, nz), ny, ev);
+            }
+            return;
+        }
+        if (st == 2 || (c.reactions_enabled && c.temp[i] >= melt_c)) {
+            step_oil(c, x, y, z, i, rng, ev);
+            return;
+        }
+        if (st == 1) {
+            step_powder(c, x, y, z, i, rng, ev);
+        }
+    }
+
     static bool step_phase_change(const SimCtx &c, int x, int y, int z, int i, uint8_t mat, FastRNG &rng, TickEvents &ev) {
         float t = c.temp[i];
         switch (mat) {
@@ -1449,6 +1661,16 @@ public:
                         c.aux[i] = 0; c.temp[i] = std::max(t, 1200.0f);
                         ev.dirty = true; return true;
                     }
+                } else if (is_custom(mat)) {
+                    uint8_t cf = g_lut.custom_flags[custom_slot(mat)];
+                    if ((cf & 2) != 0 && t >= 300.0f) {
+                        c.grid[i] = E_FIRE; c.life[i] = 16; c.temp[i] = 1100.0f;
+                        queue_exp(ev, x, y, z, 3); ev.dirty = true; return true;
+                    }
+                    if ((cf & 4) != 0 && t >= 280.0f) {
+                        c.grid[i] = E_FIRE; c.life[i] = static_cast<uint8_t>(rng.range(18, 36));
+                        c.temp[i] = std::max(t, 820.0f); ev.dirty = true; return true;
+                    }
                 }
                 break;
         }
@@ -1457,6 +1679,10 @@ public:
 
     static void step_cell_pass1(const SimCtx &c, int x, int y, int z, int i, uint8_t mat,
                                 FastRNG &rng, TickEvents &ev, std::vector<int> &deferred_long_range) {
+        if (is_custom(mat)) {
+            step_custom(c, x, y, z, i, mat, rng, ev);
+            return;
+        }
         if (is_chem(mat)) {
             step_chem(c, x, y, z, i, mat, rng, ev);
             return;
@@ -1717,6 +1943,35 @@ public:
             case E_GPUMP:
             case E_MAGNET:
                 deferred_long_range.push_back(i);
+                break;
+            case E_EVENT_HORIZON:
+                for (int k = 0; k < 6; ++k) {
+                    int nx = x + DIR6[k][0], ny = y + DIR6[k][1], nz = z + DIR6[k][2];
+                    if (!c.in_bounds(nx, ny, nz)) continue;
+                    int ni = c.idx(nx, ny, nz);
+                    uint8_t nm = c.grid[ni];
+                    if (nm != E_EMPTY && !is_blackhole_part(nm) && !is_special_block(nm)) {
+                        c.record_bh_eaten(nm);
+                        c.grid[ni] = E_EMPTY; c.life[ni] = 0; c.aux[ni] = 0; c.temp[ni] = AMBIENT_TEMP;
+                        c.updated[ni] = 1; c.mark_layer_near(ny); ev.dirty = true;
+                    }
+                }
+                if (c.life[i] <= 1) {
+                    c.grid[i] = E_EMPTY; c.life[i] = 0; c.aux[i] = 0; c.temp[i] = AMBIENT_TEMP; ev.dirty = true;
+                } else {
+                    c.life[i] -= 1;
+                }
+                break;
+            case E_LIGHT_BLOCK:
+                if (c.aux[i] >= 1) {
+                    c.seed[i] = static_cast<uint8_t>((c.seed[i] + 19) & 0xFF);
+                    ev.dirty = true;
+                    if (c.life[i] <= 1) {
+                        c.grid[i] = E_EMPTY; c.life[i] = 0; c.aux[i] = 0; c.temp[i] = AMBIENT_TEMP;
+                    } else {
+                        c.life[i] -= 1;
+                    }
+                }
                 break;
             case E_LASER:
                 if ((c.tick_counter % 3) == 0) {
@@ -2045,6 +2300,88 @@ public:
 
     static inline int signi_fast(int v) { return (v > 0) - (v < 0); }
 
+    static void explode_blackhole(const SimCtx &c, int cx, int cy, int cz, int level, FastRNG &rng, TickEvents &ev) {
+        int clean_r = level + 3;
+        int clean_r_sq = clean_r * clean_r;
+        for (int dy = -clean_r; dy <= clean_r; ++dy) {
+            int py = cy + dy;
+            if ((unsigned)py >= (unsigned)c.sy) continue;
+            for (int dz = -clean_r; dz <= clean_r; ++dz) {
+                int pz = cz + dz;
+                if ((unsigned)pz >= (unsigned)c.sz) continue;
+                for (int dx = -clean_r; dx <= clean_r; ++dx) {
+                    if (dx*dx + dy*dy + dz*dz > clean_r_sq) continue;
+                    int px = cx + dx;
+                    if ((unsigned)px >= (unsigned)c.sx) continue;
+                    int pi = c.idx(px, py, pz);
+                    if (is_blackhole_part(c.grid[pi])) {
+                        c.grid[pi] = E_EMPTY; c.life[pi] = 0; c.aux[pi] = 0; c.temp[pi] = AMBIENT_TEMP;
+                        c.updated[pi] = 1; c.mark_layer_near(py);
+                    }
+                }
+            }
+        }
+
+        std::vector<uint8_t> eject;
+        eject.reserve(240);
+        if (c.bh_stomach) {
+            for (int m = 1; m < 256; ++m) {
+                int cnt = c.bh_stomach[m];
+                if (cnt <= 0) continue;
+                int pairs = cnt / 2;
+                int rem = cnt & 1;
+                if (pairs > 0) {
+                    int fz = fusion_next_z(static_cast<uint8_t>(m));
+                    uint8_t fid = static_cast<uint8_t>(CHEM_BASE + fz);
+                    int spawn_n = std::min(pairs, 48);
+                    for (int k = 0; k < spawn_n; ++k) eject.push_back(fid);
+                    if (fz >= CUSTOM_MIN_Z && fz <= CUSTOM_MAX_Z) {
+                        if (std::find(ev.discovered_z.begin(), ev.discovered_z.end(), fz) == ev.discovered_z.end())
+                            ev.discovered_z.push_back(fz);
+                    }
+                }
+                if (rem > 0 && eject.size() < 240) eject.push_back(static_cast<uint8_t>(m));
+                c.bh_stomach[m] = 0;
+            }
+        }
+
+        int max_span = std::max(8, std::min(std::min(c.sx, c.sz) / 2, 10 + level * 3));
+        int y_span = std::min(max_span, c.sy / 2);
+        int placed = 0;
+        for (uint8_t fid : eject) {
+            if (placed >= 220) break;
+            for (int t = 0; t < 6; ++t) {
+                int rx = cx + rng.range(-max_span, max_span);
+                int ry = cy + rng.range(-y_span, y_span);
+                int rz = cz + rng.range(-max_span, max_span);
+                if (!c.in_bounds(rx, ry, rz)) continue;
+                int ri = c.idx(rx, ry, rz);
+                uint8_t rm = c.grid[ri];
+                if (rm == E_EMPTY || rm == E_SMOKE || rm == E_FIRE) {
+                    c.set_voxel(rx, ry, rz, fid, -1, rng, ev);
+                    c.updated[ri] = 1;
+                    ++placed;
+                    break;
+                }
+            }
+        }
+        int spark_n = 28 + level * 10;
+        for (int s = 0; s < spark_n; ++s) {
+            int sx = cx + rng.range(-4 - level, 4 + level);
+            int sy = cy + rng.range(-4 - level, 4 + level);
+            int sz = cz + rng.range(-4 - level, 4 + level);
+            if (c.in_bounds(sx, sy, sz) && c.grid[c.idx(sx, sy, sz)] == E_EMPTY) {
+                c.set_voxel(sx, sy, sz, E_SPARK, 36, rng, ev);
+                int si = c.idx(sx, sy, sz);
+                c.life[si] = static_cast<uint8_t>(rng.range(16, 30));
+                c.updated[si] = 1;
+            }
+        }
+        if (ev.exp_intensity < 1.4f) ev.exp_intensity = 1.4f;
+        ev.sfx_mask |= 1;
+        ev.dirty = true;
+    }
+
     static void step_long_range(const SimCtx &c, int i, FastRNG &rng, TickEvents &ev) {
         int y = i / c.stride_y;
         int rem = i - y * c.stride_y;
@@ -2052,31 +2389,107 @@ public:
         int x = rem - z * c.sx;
         uint8_t mat = c.grid[i];
         if (mat == E_VOID) {
-            bool supermassive = (c.aux[i] == 1);
-            // 1. Horizonte de sucesos (3x3x3 alrededor)
-            for (int dy = -1; dy <= 1; ++dy) {
+            int level = c.aux[i] < 1 ? 1 : (c.aux[i] > 5 ? 5 : int(c.aux[i]));
+            c.aux[i] = static_cast<uint8_t>(level);
+            if (c.life[i] == 0) c.life[i] = 180;
+
+            int horizon_r = (level == 1) ? 1 : (level <= 3 ? 2 : 3);
+            int horizon_r_sq = horizon_r * horizon_r;
+            int ring_in = horizon_r + 1;
+            int ring_out = horizon_r + (level < 5 ? 2 : 3);
+            int ring_in_sq = ring_in * ring_in;
+            int ring_out_sq = ring_out * ring_out;
+            int eaten_this_tick = 0;
+
+            // 0. Comprobar si está RODEADO de bloques especiales -> ¡rompe el cerco y se los traga!
+            int special_dirs = 0, valid_dirs = 0;
+            for (int k = 0; k < 6; ++k) {
+                bool found_sp = false, dir_valid = false;
+                for (int sd = 1; sd <= horizon_r + 2; ++sd) {
+                    int tx = x + DIR6[k][0] * sd, ty = y + DIR6[k][1] * sd, tz = z + DIR6[k][2] * sd;
+                    if (!c.in_bounds(tx, ty, tz)) break;
+                    dir_valid = true;
+                    if (is_special_block(c.grid[c.idx(tx, ty, tz)])) { found_sp = true; break; }
+                }
+                if (dir_valid) { ++valid_dirs; if (found_sp) ++special_dirs; }
+            }
+            bool eat_specials = (valid_dirs > 0 && special_dirs >= std::max(4, valid_dirs - 1));
+
+            // 1. Mantener Horizonte de sucesos y absorber lo que entre
+            for (int dy = -horizon_r; dy <= horizon_r; ++dy) {
                 int py = y + dy;
                 if ((unsigned)py >= (unsigned)c.sy) continue;
-                for (int dz = -1; dz <= 1; ++dz) {
+                for (int dz = -horizon_r; dz <= horizon_r; ++dz) {
                     int pz = z + dz;
                     if ((unsigned)pz >= (unsigned)c.sz) continue;
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        if (dx == 0 && dy == 0 && dz == 0) continue;
+                    for (int dx = -horizon_r; dx <= horizon_r; ++dx) {
+                        int dsq = dx*dx + dy*dy + dz*dz;
+                        if (dsq == 0 || dsq > horizon_r_sq) continue;
                         int px = x + dx;
                         if ((unsigned)px >= (unsigned)c.sx) continue;
                         int ni = c.idx(px, py, pz);
                         uint8_t nmat = c.grid[ni];
-                        if (is_void_indestructible(nmat)) continue;
-                        int manhattan = std::abs(dx) + std::abs(dy) + std::abs(dz);
-                        if (manhattan == 1 || supermassive || is_mobile_cell(c, nmat, ni)) {
-                            c.grid[ni] = E_EMPTY; c.life[ni] = 0; c.aux[ni] = 0; c.temp[ni] = AMBIENT_TEMP;
-                            c.updated[ni] = 1; c.mark_layer_near(py); ev.dirty = true;
+                        if (nmat == E_VOID) continue;
+                        if (is_special_block(nmat) && !eat_specials) continue;
+                        if (nmat != E_EMPTY && !is_blackhole_part(nmat)) {
+                            c.record_bh_eaten(nmat);
+                            ++eaten_this_tick;
+                        }
+                        if (nmat != E_EVENT_HORIZON) {
+                            c.grid[ni] = E_EVENT_HORIZON;
+                            c.seed[ni] = static_cast<uint8_t>(rng.next_u32() & 0xFF);
+                            c.aux[ni] = 0; c.temp[ni] = -260.0f; ev.dirty = true;
+                        }
+                        c.life[ni] = 6; c.updated[ni] = 1; c.mark_layer_near(py);
+                    }
+                }
+            }
+
+            // 2. Anillo de Einstein + Disco de acreción Gargantúa (LIGHT_BLOCK)
+            for (int dz = -ring_out; dz <= ring_out; ++dz) {
+                int pz = z + dz;
+                if ((unsigned)pz >= (unsigned)c.sz) continue;
+                for (int dx = -ring_out; dx <= ring_out; ++dx) {
+                    int px = x + dx;
+                    if ((unsigned)px >= (unsigned)c.sx) continue;
+                    int d2 = dx*dx + dz*dz;
+                    if (d2 >= ring_in_sq && d2 <= ring_out_sq) {
+                        int li = c.idx(px, y, pz);
+                        uint8_t lm = c.grid[li];
+                        if (lm == E_EMPTY) {
+                            c.grid[li] = E_LIGHT_BLOCK; c.aux[li] = 1; c.life[li] = 6;
+                            c.seed[li] = static_cast<uint8_t>((dx * 17 + dz * 31 + c.tick_counter * 13) & 0xFF);
+                            c.temp[li] = 220.0f; c.updated[li] = 1; c.mark_layer_near(y); ev.dirty = true;
+                        } else if (lm == E_LIGHT_BLOCK) {
+                            c.aux[li] = 1; c.life[li] = 6;
                         }
                     }
                 }
             }
-            // 2. Zona de atracción cercana determinista (radio 4 normal / 5 supermasivo)
-            int near_r = supermassive ? 5 : 4;
+            for (int dy = -ring_in - 1; dy <= ring_in + 1; ++dy) {
+                if (dy == 0) continue;
+                int py = y + dy;
+                if ((unsigned)py >= (unsigned)c.sy) continue;
+                for (int dx = -ring_in - 1; dx <= ring_in + 1; ++dx) {
+                    int px = x + dx;
+                    if ((unsigned)px >= (unsigned)c.sx) continue;
+                    int d2 = dx*dx + dy*dy;
+                    if (d2 >= ring_in_sq && d2 <= (ring_in + 1) * (ring_in + 1)) {
+                        int hi = c.idx(px, py, z);
+                        uint8_t hm = c.grid[hi];
+                        if (hm == E_EMPTY) {
+                            c.grid[hi] = E_LIGHT_BLOCK; c.aux[hi] = 2; c.life[hi] = 6;
+                            c.seed[hi] = static_cast<uint8_t>((dx * 23 + dy * 19 + c.tick_counter * 11) & 0xFF);
+                            c.temp[hi] = 260.0f; c.updated[hi] = 1; c.mark_layer_near(py); ev.dirty = true;
+                        } else if (hm == E_LIGHT_BLOCK) {
+                            c.aux[hi] = 2; c.life[hi] = 6;
+                        }
+                    }
+                }
+            }
+
+            // 3. Succión cercana determinista (chupa TODO: móviles + sólidos, y especiales si rodeado)
+            int near_r = horizon_r + 3;
             int near_r_sq = near_r * near_r;
             for (int dy = -near_r; dy <= near_r; ++dy) {
                 int py = y + dy;
@@ -2085,37 +2498,60 @@ public:
                     int pz = z + dz;
                     if ((unsigned)pz >= (unsigned)c.sz) continue;
                     for (int dx = -near_r; dx <= near_r; ++dx) {
-                        int dsq = dx * dx + dy * dy + dz * dz;
-                        if (dsq <= 1 || dsq > near_r_sq) continue;
+                        int dsq = dx*dx + dy*dy + dz*dz;
+                        if (dsq <= horizon_r_sq || dsq > near_r_sq) continue;
                         int px = x + dx;
                         if ((unsigned)px >= (unsigned)c.sx) continue;
                         int pi = c.idx(px, py, pz);
                         uint8_t pmat = c.grid[pi];
-                        if (pmat == E_EMPTY || c.updated[pi] != 0) continue;
-                        if (is_mobile_cell(c, pmat, pi)) {
-                            pull_cell_step(c, pi, px, py, pz, -signi_fast(dx), -signi_fast(dy), -signi_fast(dz), true, ev);
-                        } else if (supermassive && c.reactions_enabled && !is_void_indestructible(pmat) && dsq <= 12 && rng.next_f() < 0.08f) {
-                            pull_cell_step(c, pi, px, py, pz, -signi_fast(dx), -signi_fast(dy), -signi_fast(dz), true, ev);
+                        if (pmat == E_EMPTY || c.updated[pi] != 0 || is_blackhole_part(pmat)) continue;
+                        if (is_special_block(pmat) && !eat_specials) continue;
+                        if (is_mobile_cell(c, pmat, pi) || rng.next_f() < 0.28f) {
+                            if (pull_cell_step(c, pi, px, py, pz, -signi_fast(dx), -signi_fast(dy), -signi_fast(dz), true, ev)) {
+                                if (c.grid[pi] == E_EMPTY) ++eaten_this_tick;
+                            }
                         }
                     }
                 }
             }
-            // 3. Pozo gravitacional 3D de largo alcance (radio 10 normal / 14 supermasivo)
-            int radius = supermassive ? 14 : 10;
+
+            // 4. Pozo gravitacional 3D de largo alcance
+            int radius = 8 + level * 2;
             int r_sq = radius * radius;
-            int samples = supermassive ? 240 : 160;
+            int samples = 160 + level * 35;
             for (int s = 0; s < samples; ++s) {
                 int dx = rng.range(-radius, radius), dy = rng.range(-radius, radius), dz = rng.range(-radius, radius);
-                int dsq = dx * dx + dy * dy + dz * dz;
+                int dsq = dx*dx + dy*dy + dz*dz;
                 if (dsq <= near_r_sq || dsq > r_sq) continue;
                 int px = x + dx, py = y + dy, pz = z + dz;
                 if (!c.in_bounds(px, py, pz)) continue;
                 int pi = c.idx(px, py, pz);
                 uint8_t pmat = c.grid[pi];
-                if (pmat == E_EMPTY || c.updated[pi] != 0) continue;
-                if (is_mobile_cell(c, pmat, pi)) {
+                if (pmat == E_EMPTY || c.updated[pi] != 0 || is_blackhole_part(pmat)) continue;
+                if (is_special_block(pmat) && !eat_specials) continue;
+                if (is_mobile_cell(c, pmat, pi) || rng.next_f() < 0.14f) {
                     pull_cell_step(c, pi, px, py, pz, -signi_fast(dx), -signi_fast(dy), -signi_fast(dz), true, ev);
                 }
+            }
+
+            // 5. Ciclo de vida: CRECE si come materia, MUERE EXPLOTANDO si no!
+            if (eaten_this_tick > 0) {
+                int gain = std::min(28, eaten_this_tick * 4);
+                int nl = int(c.life[i]) + gain;
+                if (nl >= 250 && level < 5) {
+                    c.aux[i] = static_cast<uint8_t>(level + 1);
+                    c.life[i] = 195;
+                    ev.dirty = true;
+                    ev.sfx_mask |= 2;
+                } else {
+                    c.life[i] = static_cast<uint8_t>(std::min(255, nl));
+                }
+            } else if (c.reactions_enabled && (c.tick_counter & 1) == 0) {
+                if (c.life[i] <= 2) {
+                    explode_blackhole(c, x, y, z, level, rng, ev);
+                    return;
+                }
+                c.life[i] -= 1;
             }
             return;
         }
@@ -2184,12 +2620,13 @@ public:
     // Método 1: step_simulation(params: Dictionary) -> Dictionary
     // ------------------------------------------------------------------------
     GDVariant step_simulation(const GDDictionary &params) {
+        sync_custom_luts(params);
         int sx = static_cast<int>(dict_get_int(params, "size_x", 32));
         int sy = static_cast<int>(dict_get_int(params, "size_y", 32));
         int sz = static_cast<int>(dict_get_int(params, "size_z", 32));
         int total = sx * sy * sz;
 
-        GDVariant v_grid{}, v_seed{}, v_life{}, v_aux{}, v_temp{}, v_layer{}, v_exps{};
+        GDVariant v_grid{}, v_seed{}, v_life{}, v_aux{}, v_temp{}, v_layer{}, v_exps{}, v_stomach{};
         dict_get_variant(params, "grid", v_grid);
         dict_get_variant(params, "color_seed", v_seed);
         dict_get_variant(params, "life", v_life);
@@ -2197,6 +2634,7 @@ public:
         dict_get_variant(params, "temp", v_temp);
         dict_get_variant(params, "layer_active", v_layer);
         bool has_exps = dict_get_variant(params, "pending_explosions", v_exps);
+        bool has_stomach = dict_get_variant(params, "bh_stomach", v_stomach);
 
         GDPacked p_grid{}, p_seed{}, p_life{}, p_aux{}, p_temp{}, p_layer{};
         g_api.to_pba(&p_grid, &v_grid); g_api.variant_destroy(&v_grid);
@@ -2205,6 +2643,18 @@ public:
         g_api.to_pba(&p_aux, &v_aux);   g_api.variant_destroy(&v_aux);
         g_api.to_pf32(&p_temp, &v_temp); g_api.variant_destroy(&v_temp);
         g_api.to_pba(&p_layer, &v_layer); g_api.variant_destroy(&v_layer);
+
+        int32_t stomach_buf[256] = {};
+        if (has_stomach && g_api.variant_get_type(&v_stomach) == GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) {
+            int64_t n_st = variant_packed_size(v_stomach);
+            if (n_st >= 256) {
+                GDPacked p_st{};
+                g_api.to_pi32(&p_st, &v_stomach);
+                std::memcpy(stomach_buf, g_api.pi32_index_const(&p_st, 0), 256 * sizeof(int32_t));
+                g_api.dtor_pi32(&p_st);
+            }
+        }
+        if (has_stomach) g_api.variant_destroy(&v_stomach);
 
         if (static_cast<int>(updated.size()) != total) updated.resize(total);
         std::memset(updated.data(), 0, total);
@@ -2226,6 +2676,7 @@ public:
         c.temp = g_api.pf32_index(&p_temp, 0);
         c.layer_active = g_api.pba_index(&p_layer, 0);
         c.updated = updated.data();
+        c.bh_stomach = stomach_buf;
 
         TickEvents total_ev;
         float exp_intensity = 0.0f;
@@ -2510,7 +2961,13 @@ public:
         GDVariant v_dirty = make_bool_variant(total_ev.dirty); dict_set_move(res, "dirty", v_dirty);
         GDVariant v_sfx = make_int_variant(total_ev.sfx_mask); dict_set_move(res, "sfx_mask", v_sfx);
         GDVariant v_notes = make_int_variant(total_ev.notes_mask); dict_set_move(res, "notes_mask", v_notes);
-        GDVariant v_ei = make_float_variant(exp_intensity); dict_set_move(res, "explosion_intensity", v_ei);
+        float final_exp_i = std::max(exp_intensity, total_ev.exp_intensity);
+        GDVariant v_ei = make_float_variant(final_exp_i); dict_set_move(res, "explosion_intensity", v_ei);
+
+        GDVariant rv_stomach = make_pi32_from_data(stomach_buf, 256);
+        dict_set_move(res, "bh_stomach", rv_stomach);
+        GDVariant rv_disc = make_pi32_from_data(total_ev.discovered_z.data(), total_ev.discovered_z.size());
+        dict_set_move(res, "discovered_z", rv_disc);
 
         GDVariant vm1 = make_int_variant(total_ev.m_cryo); dict_set_move(res, "m_cryo", vm1);
         GDVariant vm2 = make_int_variant(total_ev.m_glass); dict_set_move(res, "m_glass", vm2);
@@ -2559,6 +3016,7 @@ public:
     }
 
     GDVariant build_render_buffers(const GDDictionary &params) {
+        sync_custom_luts(params);
         int sx = static_cast<int>(dict_get_int(params, "size_x", 32));
         int sy = static_cast<int>(dict_get_int(params, "size_y", 32));
         int sz = static_cast<int>(dict_get_int(params, "size_z", 32));

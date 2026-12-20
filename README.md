@@ -2,7 +2,7 @@
 
 Sandbox 3D de físicas de partículas (vóxeles), química y electrónica inspirado en **The Powder Toy**, desarrollado por **XtoxicoJr & Xtoxico Team Developer** con **Godot 4.3+** y acelerador nativo **C++20 + OpenMP**.
 
-- **Versión actual:** `v0.8.0`
+- **Versión actual:** `v0.9.0`
 - **Demo Web en casa:** https://powder.antoniotirado.com
 - **Documentación técnica completa:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
