@@ -5,7 +5,7 @@ extends Node
 ## Consulta https://api.github.com/repos/xtoxico/xtoxicojr-powder-project/releases/latest,
 ## notifica al usuario y descarga + instala + reinicia automáticamente si está activado.
 
-const APP_VERSION: String = "0.9.0"
+const APP_VERSION: String = "1.0.0"
 const GITHUB_REPO: String = "xtoxico/xtoxicojr-powder-project"
 const ASSET_NAME: String = "xtoxicojr-powder-linux-x86_64.tar.gz"
 const CONFIG_PATH: String = "user://updater_config.json"

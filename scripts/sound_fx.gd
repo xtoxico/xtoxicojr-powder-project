@@ -7,6 +7,14 @@ const SAMPLE_RATE: int = 22050
 const NOTE_FREQS: Array[float] = [523.25, 587.33, 659.25, 698.46, 783.99, 880.00, 987.77, 1046.50]
 
 var enabled: bool = true
+var master_volume: float = 0.85
+
+
+func set_master_volume(vol: float) -> void:
+	master_volume = clampf(vol, 0.0, 1.0)
+	var db: float = -80.0 if master_volume <= 0.01 else linear_to_db(master_volume) - 4.0
+	for p in _players:
+		p.volume_db = db
 
 var _boom_stream: AudioStreamWAV
 var _pop_stream: AudioStreamWAV

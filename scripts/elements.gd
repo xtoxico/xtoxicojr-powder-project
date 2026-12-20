@@ -46,6 +46,12 @@ const NOT_GATE: int = 39
 const CANNON: int = 40
 const EVENT_HORIZON: int = 41
 const LIGHT_BLOCK: int = 42
+const ANTI_VOID: int = 43
+const ROTARY_MOTOR: int = 44
+const STAR_CORE: int = 45
+const PLANET_CORE: int = 46
+const PLASMA: int = 47
+const THRUSTER: int = 48
 
 const AMBIENT_TEMP: float = 22.0
 
@@ -185,6 +191,42 @@ const DATA: Dictionary = {
 		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
 		"acid_proof": true, "magnetic": false, "default_temp": 220.0, "conductivity": 0.05,
 	},
+	ANTI_VOID: {
+		"name": "Anti-Aguj. N.", "key": "", "tab": "lab",
+		"category": Category.SPECIAL, "color": Color(0.88, 0.96, 1.0, 1.0), "variation": 0.06,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": -180.0, "conductivity": 0.05,
+	},
+	ROTARY_MOTOR: {
+		"name": "Motor Giro 3D", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.24, 0.78, 0.92, 1.0), "variation": 0.04,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 25.0, "conductivity": 0.35,
+	},
+	STAR_CORE: {
+		"name": "Estrella 3D", "key": "", "tab": "nuclear",
+		"category": Category.SPECIAL, "color": Color(1.0, 0.92, 0.42, 1.0), "variation": 0.12,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 2800.0, "conductivity": 0.45,
+	},
+	PLANET_CORE: {
+		"name": "Núcleo Planeta", "key": "", "tab": "lab",
+		"category": Category.SPECIAL, "color": Color(0.22, 0.68, 0.94, 1.0), "variation": 0.06,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 25.0, "conductivity": 0.25,
+	},
+	PLASMA: {
+		"name": "Plasma", "key": "", "tab": "nuclear",
+		"category": Category.GAS, "color": Color(0.72, 0.28, 1.0, 1.0), "variation": 0.18,
+		"flammable": false, "explosive": false, "emissive": true, "translucent": false,
+		"acid_proof": true, "magnetic": true, "default_temp": 2400.0, "conductivity": 0.65,
+	},
+	THRUSTER: {
+		"name": "Propulsor 3D", "key": "", "tab": "tech",
+		"category": Category.SPECIAL, "color": Color(0.88, 0.36, 0.16, 1.0), "variation": 0.05,
+		"flammable": false, "explosive": false, "emissive": false, "translucent": false,
+		"acid_proof": true, "magnetic": false, "default_temp": 45.0, "conductivity": 0.30,
+	},
 	GPUMP: {
 		"name": "Bomba Grav.", "key": "U", "tab": "lab",
 		"category": Category.SPECIAL, "color": Color(0.68, 0.28, 0.98, 1.0), "variation": 0.06,
@@ -321,9 +363,9 @@ const DATA: Dictionary = {
 
 const PALETTE_ORDER: Array[int] = [
 	SAND, STONE, WATER, WOOD, FIRE, SMOKE, LAVA, TNT, ICE, SNOW, OIL, GUNPOWDER,
-	ACID, GLASS, NITROGEN, CLONE, VOID, EVENT_HORIZON, LIGHT_BLOCK, GPUMP, MAGNET, IRON_DUST,
-	METAL, SPARK, BATTERY, SWITCH, LED, NOTE_BLOCK, DELAY, NOT_GATE, CANNON,
-	PLUTONIUM, NEUTRON, GRAPHITE, LASER, PHOTON, MIRROR,
+	ACID, GLASS, NITROGEN, CLONE, VOID, ANTI_VOID, EVENT_HORIZON, LIGHT_BLOCK, PLANET_CORE, GPUMP, MAGNET, IRON_DUST,
+	METAL, SPARK, BATTERY, SWITCH, LED, NOTE_BLOCK, DELAY, NOT_GATE, CANNON, ROTARY_MOTOR, THRUSTER,
+	PLUTONIUM, NEUTRON, GRAPHITE, LASER, PHOTON, MIRROR, STAR_CORE, PLASMA,
 	PLANT, FIREWORK, ANT, VIRUS, CURE,
 	EMPTY,
 ]
@@ -408,11 +450,12 @@ static func is_special_block(element_id: int) -> bool:
 		or element_id == BATTERY or element_id == SWITCH or element_id == LED
 		or element_id == LASER or element_id == MIRROR or element_id == CANNON
 		or element_id == NOTE_BLOCK or element_id == DELAY or element_id == NOT_GATE
+		or element_id == ROTARY_MOTOR or element_id == THRUSTER or element_id == PLANET_CORE
 	)
 
 
 static func is_blackhole_part(element_id: int) -> bool:
-	return element_id == VOID or element_id == EVENT_HORIZON or element_id == LIGHT_BLOCK
+	return element_id == VOID or element_id == ANTI_VOID or element_id == EVENT_HORIZON or element_id == LIGHT_BLOCK
 
 
 static func fusion_next_z(element_id: int) -> int:
@@ -484,7 +527,20 @@ static func get_thermal_color(temp_c: float) -> Color:
 	return Color(1.0, 0.18, 0.06).lerp(Color(1.0, 0.98, 0.92), t_hi)
 
 
-static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> Color:
+static func get_anti_color(base_col: Color) -> Color:
+	# Paleta invertida + halo neón violeta-cian característica de la Antimateria!
+	var inv := Color(
+		clampf(1.0 - base_col.r * 0.82, 0.14, 1.0),
+		clampf(1.0 - base_col.g * 0.85, 0.10, 1.0),
+		clampf(1.0 - base_col.b * 0.70 + 0.18, 0.25, 1.0),
+		base_col.a
+	)
+	return inv.lerp(Color(0.88, 0.22, 1.0, base_col.a), 0.28)
+
+
+static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: float = AMBIENT_TEMP, is_anti: bool = false) -> Color:
+	if is_anti and element_id != EMPTY and not is_blackhole_part(element_id):
+		return get_anti_color(get_color(element_id, seed_byte, aux, temp_c, false))
 	if CustomElements.is_custom_id(element_id):
 		var cz: int = CustomElements.id_to_z(element_id)
 		var base_cc: Color = CustomElements.get_color(cz, aux)
@@ -541,13 +597,29 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 		var lv: int = clampi(aux, 1, 6)
 		return Color(0.18 + lv * 0.08, 0.04 + lv * 0.03, 0.30 + lv * 0.10, 1.0)
 	if element_id == LIGHT_BLOCK:
-		# Disco de acreción / Anillo de Einstein estilo Gargantúa (dorado-ámbar a blanco nuclear)
+		# Disco de acreción / Anillo de Einstein estilo Gargantúa (dorado) o Anti-Gargantúa (azul-violeta eléctrico!)
+		if aux == 3:
+			var t_anti: float = float(seed_byte) / 255.0
+			return Color(0.24, 0.72, 1.0, 1.0).lerp(Color(0.85, 0.35, 1.0, 1.0), t_anti) # Anillo Anti-Agujero Negro!
 		if aux == 2:
 			return Color(1.0, 0.97, 0.86, 1.0) # Halo superior/inferior del Anillo de Einstein (blanco-dorado)
 		if aux == 1:
 			var t_ring: float = float(seed_byte) / 255.0
 			return Color(1.0, 0.52, 0.12, 1.0).lerp(Color(1.0, 0.94, 0.66, 1.0), t_ring) # Disco ecuatorial Gargantúa
 		return Color(1.0, 0.92, 0.62, 1.0)
+	if element_id == EVENT_HORIZON and aux == 1:
+		return Color(0.88, 0.95, 1.0, 1.0) # Horizonte blanco-azulado del Anti-Agujero Negro!
+	if element_id == ROTARY_MOTOR:
+		var axis_m: int = aux % 3
+		if axis_m == 1: return Color(0.22, 0.92, 0.65, 1.0)
+		if axis_m == 2: return Color(0.96, 0.64, 0.22, 1.0)
+		return base
+	if element_id == PLASMA:
+		var tp: float = float(seed_byte) / 255.0
+		return Color(0.58, 0.18, 1.0, 1.0).lerp(Color(0.24, 0.92, 1.0, 1.0), tp)
+	if element_id == STAR_CORE:
+		var ts: float = float(seed_byte) / 255.0
+		return Color(1.0, 0.68, 0.16, 1.0).lerp(Color(1.0, 0.98, 0.86, 1.0), ts)
 	if element_id == GPUMP:
 		if aux == 1: return Color(0.14, 0.88, 0.96, 1.0)
 		if aux == 2: return Color(0.98, 0.36, 0.84, 1.0)
@@ -584,9 +656,13 @@ static func get_color(element_id: int, seed_byte: int, aux: int = 0, temp_c: flo
 	return col
 
 
-static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_TEMP) -> bool:
+static func is_emissive(element_id: int, aux: int = 0, temp_c: float = AMBIENT_TEMP, is_anti: bool = false) -> bool:
 	if element_id < 0 or element_id > 255:
 		return false
+	if is_anti and element_id != EMPTY:
+		return true
+	if element_id == EVENT_HORIZON and aux == 1:
+		return true
 	if not _lut_ready: ensure_luts()
 	if (_lut_flags[element_id] & 8) != 0:
 		return true

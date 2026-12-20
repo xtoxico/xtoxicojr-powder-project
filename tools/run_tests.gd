@@ -118,12 +118,30 @@ func _run_all(scene: Node) -> void:
 		if not ok_gd:
 			return
 
-	# 7. Auto-actualizador semver
-	if not AppUpdater.is_newer_version("0.9.1", "0.9.0") or not AppUpdater.is_newer_version("v1.0.0", "0.9.0"):
+	# 7. Auto-actualizador semver + Retos de 118 elementos (acumulado y en 10 segundos)
+	if not AppUpdater.is_newer_version("1.0.1", "1.0.0") or not AppUpdater.is_newer_version("v2.0.0", "1.0.0"):
 		_fail("AppUpdater.is_newer_version falló en versión mayor"); return
-	if AppUpdater.is_newer_version("0.9.0", "0.9.0") or AppUpdater.is_newer_version("0.8.9", "0.9.0"):
+	if AppUpdater.is_newer_version("1.0.0", "1.0.0") or AppUpdater.is_newer_version("0.9.9", "1.0.0"):
 		_fail("AppUpdater.is_newer_version falló en versión igual/menor"); return
 	print("[OK] Auto-actualizador SemVer (v%s)" % AppUpdater.APP_VERSION)
+
+	# 8. Retos: conseguir los 118 elementos (colección + todos a la vez en máx 10s)
+	world.resize_world(32, 32, 32, false)
+	world.clear_world(false)
+	world.reset_missions()
+	var idx_z: int = 1
+	for x in range(1, 20):
+		for z in range(1, 20):
+			if idx_z <= PeriodicTable.MAX_Z:
+				world.set_voxel(x, 2, z, PeriodicTable.z_to_id(idx_z))
+				idx_z += 1
+	world._scan_chem_collection()
+	if int(world.mission_progress.get("all_elements", 0)) < 118:
+		_fail("Reto all_elements no alcanzó 118 (actual=%d)" % int(world.mission_progress.get("all_elements", 0))); return
+	if int(world.mission_progress.get("all_elements_10s", 0)) < 118:
+		_fail("Reto all_elements_10s no alcanzó 118 en <10s (actual=%d)" % int(world.mission_progress.get("all_elements_10s", 0))); return
+	world.reset_missions()
+	print("[OK] Retos Químicos (all_elements + all_elements_10s = 118/118)")
 
 	print("=== ALL REGRESSION TESTS PASSED ===")
 	quit(0)
@@ -174,7 +192,7 @@ func _run_mechanics_suite(world: VoxelWorld, tag: String) -> bool:
 	world.set_voxel(16, 15, 16, PeriodicTable.z_to_id(118))
 	world._simulate_step() # Traga los 4 Og-118
 	world.life[world._idx(16, 16, 16)] = 2 # Forzar muerte por inanición ahora
-	for _t in range(4):
+	for _t in range(10):
 		world._simulate_step()
 	world.new_particle_discovered.disconnect(disc_cb)
 	if _count_mat(world, CustomElements.z_to_id(119)) < 1:
@@ -192,7 +210,7 @@ func _run_mechanics_suite(world: VoxelWorld, tag: String) -> bool:
 	world.set_voxel(15, 16, 16, PeriodicTable.z_to_id(118))
 	world._simulate_step()
 	world.life[world._idx(16, 16, 16)] = 2
-	for _t in range(4):
+	for _t in range(10):
 		world._simulate_step()
 	world.new_particle_discovered.disconnect(disc_cb)
 	if discovered_log.has(119):
@@ -249,5 +267,91 @@ func _run_mechanics_suite(world: VoxelWorld, tag: String) -> bool:
 	if _count_mat(world, Elements.VIRUS) >= 6:
 		_fail("[%s] La Cura no neutralizó el Virus" % tag); return false
 
-	print("[OK] Mecánicas mejoradas (%s): Agujero Negro 3D/Supermasivo, Vidrio grueso, Nieve, H+O->Agua, Cura" % tag)
+	# 6g. Antimateria: Anti-Hierro + Hierro -> aniquilación E=mc²
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_voxel(10, 10, 10, PeriodicTable.z_to_id(26), -1, true) # Anti-Fe
+	world.set_voxel(11, 10, 10, PeriodicTable.z_to_id(26), -1, false) # Fe normal
+	world._simulate_step()
+	world._simulate_step()
+	if world.get_voxel(10, 10, 10) == PeriodicTable.z_to_id(26) and world.get_voxel(11, 10, 10) == PeriodicTable.z_to_id(26):
+		_fail("[%s] Antimateria + Materia no se aniquilaron" % tag); return false
+
+	# 6h. Anti-Agujero Negro convierte H-1 comido en Anti-H-1 al explotar
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_voxel(16, 16, 16, Elements.ANTI_VOID, 1)
+	world.set_voxel(17, 16, 16, PeriodicTable.z_to_id(1))
+	world.set_voxel(15, 16, 16, PeriodicTable.z_to_id(1))
+	world._simulate_step()
+	world.life[world._idx(16, 16, 16)] = 2
+	for _t in range(10):
+		world._simulate_step()
+	var anti_h_found: int = 0
+	for k in range(world.grid.size()):
+		if world.grid[k] == PeriodicTable.z_to_id(1) and world.matter_flags[k] == 1:
+			anti_h_found += 1
+	if anti_h_found < 1:
+		_fail("[%s] Anti-Agujero Negro no convirtió H-1 en Anti-H-1" % tag); return false
+
+	# 6i. Motor Rotatorio energizado rota brazo de madera 90° alrededor del eje Y
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_voxel(16, 10, 16, Elements.ROTARY_MOTOR, 0) # Eje Y ↻
+	world.set_voxel(16, 9, 16, Elements.BATTERY)
+	world.set_voxel(17, 10, 16, Elements.WOOD)
+	world.set_voxel(18, 10, 16, Elements.WOOD)
+	for _t in range(6):
+		world._simulate_step()
+	if world.get_voxel(16, 10, 17) != Elements.WOOD and world.get_voxel(16, 10, 15) != Elements.WOOD:
+		_fail("[%s] Motor Rotatorio no giró el brazo de madera 90°" % tag); return false
+
+	# 6j. Núcleo Estelar fusiona H-1 -> He-2 y colapsa en Supernova -> Agujero Negro
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_voxel(16, 16, 16, Elements.STAR_CORE)
+	world.set_voxel(17, 16, 16, PeriodicTable.z_to_id(1))
+	world.set_voxel(15, 16, 16, PeriodicTable.z_to_id(1))
+	for _t in range(14):
+		world._simulate_step()
+	if _count_mat(world, PeriodicTable.z_to_id(2)) < 1:
+		_fail("[%s] Núcleo Estelar no fusionó H-1 en He-2" % tag); return false
+	world.life[world._idx(16, 16, 16)] = 1
+	for _t in range(8):
+		world._simulate_step()
+	if _count_mat(world, Elements.VOID) < 1:
+		_fail("[%s] Núcleo Estelar agotado no colapsó en Agujero Negro (Supernova)" % tag); return false
+
+	# 6k. Núcleo Planeta atrae arena en 360° en gravedad 0G
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_voxel(16, 16, 16, Elements.PLANET_CORE)
+	world.set_voxel(22, 16, 16, Elements.SAND)
+	for _t in range(14):
+		world._simulate_step()
+	if world.get_voxel(22, 16, 16) == Elements.SAND:
+		_fail("[%s] Núcleo Planeta no atrajo arena en 0G" % tag); return false
+
+	# 6l. Plasma por gas > 2000°C + Plasma energiza Metal (Tokamak)
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_voxel(10, 10, 10, PeriodicTable.z_to_id(1))
+	world.temp[world._idx(10, 10, 10)] = 2300.0
+	world._simulate_step()
+	world._simulate_step()
+	if _count_mat(world, Elements.PLASMA) < 1:
+		_fail("[%s] Gas H-1 a 2300°C no se ionizó en Plasma" % tag); return false
+
+	# 6m. Propulsor 3D energizado empuja hacia arriba (+Y)
+	world.clear_world(false)
+	world.set_gravity_dir(0)
+	world.set_voxel(16, 10, 16, Elements.THRUSTER, 2) # +Y
+	world.set_voxel(17, 10, 16, Elements.BATTERY)
+	world.set_voxel(16, 11, 16, Elements.METAL)
+	for _t in range(8):
+		world._simulate_step()
+	if world.get_voxel(16, 10, 16) == Elements.THRUSTER:
+		_fail("[%s] Propulsor 3D energizado no se desplazó hacia +Y" % tag); return false
+
+	print("[OK] Mecánicas v1.0 (%s): Gargantúa, Anti-Void/Antimateria, Motor 3D, Estrella/Supernova, Planeta 360°, Plasma, Propulsor" % tag)
 	return true

@@ -19,6 +19,9 @@ const TEMPLATES: Array[Dictionary] = [
 	{"id": "disaster_fort", "name": "Fortaleza Desastres", "description": "Refugio blindado con cañón y hormigas, listo para meteoritos o tormenta."},
 	{"id": "chem_lab", "name": "Lab Químico (118)", "description": "Uranio (U-92), Sodio+Agua, Neón eléctrico y Mercurio líquido."},
 	{"id": "ice_garden", "name": "Jardín helado", "description": "Plantas, bloques de hielo y agua."},
+	{"id": "universe_star", "name": "Estrella + Planeta", "description": "Núcleo Estelar con Hidrógeno y Mini-Planeta 360° en gravedad cero."},
+	{"id": "tokamak_motor", "name": "Tokamak + Motor 3D", "description": "Reactor de Plasma magnético + Motor Rotatorio 3D con aspas giratorias."},
+	{"id": "antimatter_lab", "name": "Lab Antimateria", "description": "Anti-Agujero Negro y botella magnética CERN con Antielementos."},
 ]
 
 
@@ -146,7 +149,7 @@ static func build_payload(display_name: String, world: VoxelWorld, thumbnail_b64
 
 	var now_str: String = Time.get_datetime_string_from_system(false, true)
 	return {
-		"version": 5,
+		"version": 6,
 		"id": file_id,
 		"name": clean_name,
 		"author": clean_author,
@@ -160,6 +163,7 @@ static func build_payload(display_name: String, world: VoxelWorld, thumbnail_b64
 		"rle": encode_rle(world.grid),
 		"aux_rle": encode_rle(world.aux_data),
 		"temp_rle": encode_temp_rle(world.temp),
+		"anti_rle": encode_rle(world.matter_flags),
 	}
 
 
@@ -171,6 +175,7 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 	var rle: Array = data.get("rle", [])
 	var aux_rle: Array = data.get("aux_rle", [])
 	var temp_rle: Array = data.get("temp_rle", [])
+	var anti_rle: Array = data.get("anti_rle", [])
 
 	var grid: PackedByteArray = decode_rle(rle, total)
 	var aux: PackedByteArray = decode_rle(aux_rle, total) if not aux_rle.is_empty() else PackedByteArray()
@@ -178,6 +183,10 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 		aux.resize(total)
 		aux.fill(0)
 	var temps: PackedFloat32Array = decode_temp_rle(temp_rle, total) if not temp_rle.is_empty() else PackedFloat32Array()
+	var anti: PackedByteArray = decode_rle(anti_rle, total) if not anti_rle.is_empty() else PackedByteArray()
+	if anti.size() != total:
+		anti.resize(total)
+		anti.fill(0)
 
 	return {
 		"ok": true,
@@ -190,7 +199,35 @@ static func parse_payload(data: Dictionary, fallback_id: String = "") -> Diction
 		"grid": grid,
 		"aux": aux,
 		"temp": temps,
+		"anti": anti,
 	}
+
+
+static func save_autosave(world: VoxelWorld) -> void:
+	var path: String = ProfileManager.get_profile_file("autosave")
+	var payload: Dictionary = build_payload(world.current_project_name, world, "", ProfileManager.get_active_name())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(payload))
+		f.close()
+
+
+static func has_autosave() -> bool:
+	return FileAccess.file_exists(ProfileManager.get_profile_file("autosave"))
+
+
+static func load_autosave() -> Dictionary:
+	var path: String = ProfileManager.get_profile_file("autosave")
+	if not FileAccess.file_exists(path):
+		return {"ok": false}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {"ok": false}
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return {"ok": false}
+	return parse_payload(parsed, "autosave")
 
 
 static func save_creation(display_name: String, world: VoxelWorld, thumbnail_b64: String = "", author_name: String = "xtoxicojr") -> Dictionary:

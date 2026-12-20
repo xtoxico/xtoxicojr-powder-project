@@ -18,6 +18,12 @@ const CAM_FLY: int = 1
 @export var key_orbit_speed: float = 1.6
 @export var fly_speed: float = 18.0
 
+
+func set_sensitivity_scale(scale: float) -> void:
+	var s: float = clampf(scale, 0.3, 2.5)
+	mouse_sensitivity = 0.0065 * s
+	key_orbit_speed = 1.6 * s
+
 var camera_mode: int = CAM_ORBIT
 var _yaw: float = -0.65
 var _pitch: float = -0.52

@@ -33,6 +33,9 @@ signal missions_updated(progress: Dictionary)
 signal stamp_selected(stamp_name: String)
 signal new_particle_discovered(serial_z: int)
 signal custom_elements_changed()
+signal anti_paint_mode_changed(enabled: bool)
+signal codex_updated(discovered: Dictionary)
+signal reaction_discovered(title: String, formula: String)
 
 const PAINT_MODE_SURFACE: int = 0
 const PAINT_MODE_FAUCET: int = 1
@@ -86,6 +89,7 @@ var color_seed: PackedByteArray = PackedByteArray()
 var life: PackedByteArray = PackedByteArray()
 var aux_data: PackedByteArray = PackedByteArray()
 var temp: PackedFloat32Array = PackedFloat32Array()
+var matter_flags: PackedByteArray = PackedByteArray() # 0=normal, 1=antimateria
 var _updated: PackedByteArray = PackedByteArray()
 var _layer_active: PackedByteArray = PackedByteArray()
 
@@ -94,6 +98,7 @@ var _snapshot_seed: PackedByteArray = PackedByteArray()
 var _snapshot_life: PackedByteArray = PackedByteArray()
 var _snapshot_aux: PackedByteArray = PackedByteArray()
 var _snapshot_temp: PackedFloat32Array = PackedFloat32Array()
+var _snapshot_anti: PackedByteArray = PackedByteArray()
 
 var _undo_stack: Array[Dictionary] = []
 var _stroke_active: bool = false
@@ -120,6 +125,13 @@ var night_mode: bool = false
 var thermal_view: bool = false
 var cursor_locked: bool = false
 var touch_block_paint: bool = false
+var anti_paint_mode: bool = false
+var has_unsaved_changes: bool = false
+var codex_discovered: Dictionary = {}
+var _collected_chem: Dictionary = {}
+var _chem_seen_times: PackedFloat32Array = PackedFloat32Array()
+var _chem_scan_timer: float = 0.0
+var _autosave_timer: float = 0.0
 
 var prop_temp: float = 500.0
 var prop_aux: int = 0
@@ -177,11 +189,16 @@ const NEIGHBORS_6: Array[Vector3i] = [
 
 
 func _ready() -> void:
+	SettingsManager.ensure_loaded()
+	ProfileManager.ensure_loaded()
 	CustomElements.ensure_loaded()
 	Elements.refresh_custom_luts()
 	_bh_stomach.resize(256)
 	_bh_stomach.fill(0)
+	_chem_seen_times.resize(119)
+	_chem_seen_times.fill(-1000.0)
 	_custom_native_dirty = true
+	current_author = ProfileManager.get_active_name()
 	if not OS.has_feature("web") and ClassDB.class_exists(&"NativeVoxelAccel"):
 		_native_accel = ClassDB.instantiate(&"NativeVoxelAccel")
 		if _native_accel != null:
@@ -192,16 +209,107 @@ func _ready() -> void:
 	add_child(_sfx)
 
 	mission_progress = Missions.load_progress()
+	codex_discovered = ReactionsCodex.load_discovered()
+	_load_collected_chem()
 
 	_setup_multimeshes()
 	_setup_starfield()
 	_setup_cursor()
 	_setup_dynamic_light()
 	_allocate_world(size_x, size_y, size_z)
-	_apply_lighting_mode()
+	apply_settings()
 	load_template("demo")
+	has_unsaved_changes = false
 	_rebuild_multimesh()
 	missions_updated.emit(mission_progress)
+	codex_updated.emit(codex_discovered)
+
+
+func apply_settings() -> void:
+	SettingsManager.ensure_loaded()
+	if _sfx != null:
+		_sfx.enabled = bool(SettingsManager.get_val("sound_enabled", true))
+		_sfx.set_master_volume(float(SettingsManager.get_val("master_volume", 0.85)))
+		sound_enabled_changed.emit(_sfx.enabled)
+	set_sim_speed(float(SettingsManager.get_val("default_sim_speed", 1.0)))
+	_apply_lighting_mode()
+
+
+func reload_for_active_profile() -> void:
+	current_author = ProfileManager.get_active_name()
+	mission_progress = Missions.load_progress()
+	codex_discovered = ReactionsCodex.load_discovered()
+	_load_collected_chem()
+	_chem_seen_times.fill(-1000.0)
+	notify_custom_elements_updated()
+	missions_updated.emit(mission_progress)
+	codex_updated.emit(codex_discovered)
+
+
+func _load_collected_chem() -> void:
+	_collected_chem.clear()
+	var path: String = ProfileManager.get_profile_file("chem_collection")
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f != null:
+			var parsed: Variant = JSON.parse_string(f.get_as_text())
+			f.close()
+			if parsed is Dictionary:
+				_collected_chem = parsed
+
+
+func _save_collected_chem() -> void:
+	var path: String = ProfileManager.get_profile_file("chem_collection")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(_collected_chem))
+		f.close()
+
+
+func record_codex(reaction_id: String) -> void:
+	if codex_discovered.has(reaction_id):
+		return
+	var def: Dictionary = ReactionsCodex.get_definition(reaction_id)
+	if def.is_empty():
+		return
+	codex_discovered[reaction_id] = true
+	ReactionsCodex.save_discovered(codex_discovered)
+	codex_updated.emit(codex_discovered)
+	reaction_discovered.emit(str(def["title"]), str(def["formula"]))
+
+
+func set_anti_paint_mode(enabled: bool) -> void:
+	anti_paint_mode = enabled
+	anti_paint_mode_changed.emit(anti_paint_mode)
+
+
+func _scan_chem_collection() -> void:
+	var now_s: float = float(Time.get_ticks_msec()) / 1000.0
+	var present: PackedByteArray = PackedByteArray()
+	present.resize(119)
+	present.fill(0)
+	for i in range(grid.size()):
+		var m: int = grid[i]
+		if m > PeriodicTable.CHEM_BASE and m <= PeriodicTable.CHEM_BASE + PeriodicTable.MAX_Z:
+			present[m - PeriodicTable.CHEM_BASE] = 1
+	var col_changed: bool = false
+	var count_10s: int = 0
+	for z in range(1, 119):
+		if present[z] != 0:
+			_chem_seen_times[z] = now_s
+			var zk: String = str(z)
+			if not _collected_chem.has(zk):
+				_collected_chem[zk] = true
+				col_changed = true
+		if now_s - _chem_seen_times[z] <= 10.0:
+			count_10s += 1
+	if col_changed:
+		_save_collected_chem()
+	var total_col: int = _collected_chem.size()
+	if total_col > int(mission_progress.get("all_elements", 0)):
+		record_mission("all_elements", total_col - int(mission_progress.get("all_elements", 0)))
+	if count_10s > int(mission_progress.get("all_elements_10s", 0)):
+		record_mission("all_elements_10s", count_10s - int(mission_progress.get("all_elements_10s", 0)))
 
 
 func is_native_accel_active() -> bool:
@@ -272,6 +380,7 @@ func _allocate_world(sx: int, sy: int, sz: int) -> void:
 	life.resize(_total_cells)
 	aux_data.resize(_total_cells)
 	temp.resize(_total_cells)
+	matter_flags.resize(_total_cells)
 	_updated.resize(_total_cells)
 	_layer_active.resize(size_y)
 
@@ -280,6 +389,7 @@ func _allocate_world(sx: int, sy: int, sz: int) -> void:
 	life.fill(0)
 	aux_data.fill(0)
 	temp.fill(Elements.AMBIENT_TEMP)
+	matter_flags.fill(0)
 	_layer_active.fill(0)
 
 	_opaque_mm.visible_instance_count = 0
@@ -319,6 +429,7 @@ func resize_world(sx: int, sy: int, sz: int, keep_contents: bool = false) -> voi
 	var old_grid: PackedByteArray = grid.duplicate() if keep_contents else PackedByteArray()
 	var old_aux: PackedByteArray = aux_data.duplicate() if keep_contents else PackedByteArray()
 	var old_temp: PackedFloat32Array = temp.duplicate() if keep_contents else PackedFloat32Array()
+	var old_anti: PackedByteArray = matter_flags.duplicate() if keep_contents else PackedByteArray()
 
 	_allocate_world(sx, sy, sz)
 
@@ -341,6 +452,7 @@ func resize_world(sx: int, sy: int, sz: int, keep_contents: bool = false) -> voi
 						grid[ni] = mat
 						aux_data[ni] = old_aux[oi]
 						temp[ni] = old_temp[oi]
+						matter_flags[ni] = old_anti[oi]
 						color_seed[ni] = randi() & 0xFF
 		_rebuild_seeds_and_life(false)
 		_mark_all_layers_active()
@@ -757,6 +869,28 @@ func interact_at_cell(cell: Vector3i) -> void:
 			project_changed.emit(current_project_name, "Clonador: memoria reiniciada")
 			if _sfx != null:
 				_sfx.play("tick")
+		Elements.ANTI_VOID:
+			var cur_alv: int = clampi(aux_data[i], 1, 5)
+			aux_data[i] = 1 if cur_alv >= 5 else (cur_alv + 1)
+			life[i] = maxi(life[i], 180)
+			_dirty = true
+			project_changed.emit(current_project_name, "Anti-Agujero Negro: Nivel %d" % aux_data[i])
+			if _sfx != null:
+				_sfx.play("tick")
+		Elements.ROTARY_MOTOR:
+			aux_data[i] = (aux_data[i] + 1) % 6
+			_dirty = true
+			var rnames: Array[String] = ["Eje Y ↻", "Eje X ↻", "Eje Z ↻", "Eje Y ↺", "Eje X ↺", "Eje Z ↺"]
+			project_changed.emit(current_project_name, "Motor Rotatorio: %s" % rnames[aux_data[i]])
+			if _sfx != null:
+				_sfx.play("tick")
+		Elements.THRUSTER:
+			aux_data[i] = (aux_data[i] + 1) % 6
+			_dirty = true
+			var dnames: Array[String] = ["Empuje +X", "Empuje -X", "Empuje +Y ↑", "Empuje -Y ↓", "Empuje +Z", "Empuje -Z"]
+			project_changed.emit(current_project_name, "Propulsor 3D: %s" % dnames[aux_data[i]])
+			if _sfx != null:
+				_sfx.play("tick")
 
 
 func _apply_lighting_mode() -> void:
@@ -777,9 +911,11 @@ func _apply_lighting_mode() -> void:
 	if env_node != null and env_node.environment != null:
 		var env: Environment = env_node.environment
 		var is_desktop: bool = not OS.has_feature("web")
+		var bloom_on: bool = bool(SettingsManager.get_val("bloom_enabled", true))
+		var bloom_scale: float = float(SettingsManager.get_val("bloom_intensity", 0.55))
 		env.ambient_light_energy = 0.22 if night_mode else 0.7
-		env.glow_enabled = night_mode or is_desktop
-		env.glow_intensity = 0.92 if night_mode else 0.42
+		env.glow_enabled = bloom_on and (night_mode or is_desktop)
+		env.glow_intensity = (0.95 if night_mode else 0.45) * clampf(bloom_scale * 1.4, 0.2, 2.0)
 		env.glow_bloom = 0.28 if night_mode else 0.14
 		env.glow_hdr_threshold = 0.85 if night_mode else 0.95
 		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
@@ -812,12 +948,14 @@ func is_sound_enabled() -> bool:
 # ==============================================================================
 
 func push_undo() -> void:
+	has_unsaved_changes = true
 	_undo_stack.append({
 		"grid": grid.duplicate(),
 		"seed": color_seed.duplicate(),
 		"life": life.duplicate(),
 		"aux": aux_data.duplicate(),
 		"temp": temp.duplicate(),
+		"anti": matter_flags.duplicate(),
 	})
 	if _undo_stack.size() > MAX_UNDO_STEPS:
 		_undo_stack.pop_front()
@@ -835,6 +973,10 @@ func undo() -> void:
 	life = state["life"]
 	aux_data = state["aux"]
 	temp = state["temp"]
+	if state.has("anti") and state["anti"].size() == _total_cells:
+		matter_flags = state["anti"]
+	else:
+		matter_flags.fill(0)
 	_pending_explosions.clear()
 	_mark_all_layers_active()
 	_dirty = true
@@ -847,6 +989,7 @@ func save_snapshot(status_msg: String = "Punto de reinicio guardado") -> void:
 	_snapshot_life = life.duplicate()
 	_snapshot_aux = aux_data.duplicate()
 	_snapshot_temp = temp.duplicate()
+	_snapshot_anti = matter_flags.duplicate()
 	if not status_msg.is_empty():
 		project_changed.emit(current_project_name, status_msg)
 
@@ -862,6 +1005,10 @@ func reset_to_snapshot() -> void:
 	life = _snapshot_life.duplicate()
 	aux_data = _snapshot_aux.duplicate()
 	temp = _snapshot_temp.duplicate()
+	if _snapshot_anti.size() == _total_cells:
+		matter_flags = _snapshot_anti.duplicate()
+	else:
+		matter_flags.fill(0)
 	_pending_explosions.clear()
 	_mark_all_layers_active()
 	_dirty = true
@@ -882,6 +1029,7 @@ func apply_loaded_payload(res: Dictionary) -> bool:
 	var loaded_grid: PackedByteArray = res["grid"]
 	var loaded_aux: PackedByteArray = res["aux"]
 	var loaded_temp: PackedFloat32Array = res.get("temp", PackedFloat32Array())
+	var loaded_anti: PackedByteArray = res.get("anti", PackedByteArray())
 	if loaded_grid.size() != _total_cells:
 		project_changed.emit(current_project_name, "Tamaño de rejilla incompatible")
 		return false
@@ -889,6 +1037,10 @@ func apply_loaded_payload(res: Dictionary) -> bool:
 	push_undo()
 	grid = loaded_grid
 	aux_data = loaded_aux
+	if loaded_anti.size() == _total_cells:
+		matter_flags = loaded_anti
+	else:
+		matter_flags.fill(0)
 	if loaded_temp.size() == _total_cells:
 		temp = loaded_temp
 		_rebuild_seeds_and_life(false)
@@ -902,6 +1054,7 @@ func apply_loaded_payload(res: Dictionary) -> bool:
 	if res.has("author") and not str(res["author"]).is_empty():
 		current_author = str(res["author"])
 	save_snapshot("")
+	has_unsaved_changes = false
 	_dirty = true
 	project_changed.emit(current_project_name, "Cargado: %s (%d×%d×%d)" % [current_project_name, size_x, size_y, size_z])
 	return true
@@ -914,6 +1067,7 @@ func save_creation_as(display_name: String, thumbnail_b64: String = "", author_n
 	if res.get("ok", false):
 		current_project_name = res["name"]
 		current_project_id = res["id"]
+		has_unsaved_changes = false
 		save_snapshot("")
 		project_changed.emit(current_project_name, "Guardado: %s" % current_project_name)
 	else:
@@ -973,11 +1127,21 @@ func load_template(template_id: String) -> void:
 		"ice_garden":
 			current_project_name = "Jardín helado"
 			_build_template_ice_garden()
+		"universe_star":
+			current_project_name = "Estrella + Planeta 360°"
+			_build_template_universe_star()
+		"tokamak_motor":
+			current_project_name = "Tokamak + Motor 3D"
+			_build_template_tokamak_motor()
+		"antimatter_lab":
+			current_project_name = "Lab Antimateria CERN"
+			_build_template_antimatter_lab()
 		_:
 			current_project_name = "Nueva caja vacía"
 
 	_mark_all_layers_active()
 	save_snapshot("")
+	has_unsaved_changes = false
 	_dirty = true
 	project_changed.emit(current_project_name, "Plantilla lista: %s" % current_project_name)
 
@@ -1286,6 +1450,68 @@ func _build_template_ice_garden() -> void:
 	paint_brush(Vector3i(cx - 4, 13, cz - 3), 2, Elements.ICE, BRUSH_SPHERE, false)
 
 
+func _build_template_universe_star() -> void:
+	set_gravity_dir(0)
+	set_night_mode(true)
+	var cx: int = size_x / 2
+	var cy: int = size_y / 2
+	var cz: int = size_z / 2
+	# Estrella 3D rodeada de Hidrógeno (H-1) a la izquierda
+	var sx: int = maxi(6, cx - 7)
+	set_voxel(sx, cy, cz, Elements.STAR_CORE, 1)
+	paint_brush(Vector3i(sx, cy, cz), 3, PeriodicTable.z_to_id(1), BRUSH_HOLLOW, false)
+	# Mini-Planeta 360° con corteza de arena y océano de agua a la derecha
+	var px: int = mini(size_x - 7, cx + 7)
+	set_voxel(px, cy, cz, Elements.PLANET_CORE, 0)
+	paint_brush(Vector3i(px, cy, cz), 2, Elements.SAND, BRUSH_HOLLOW, false)
+	paint_brush(Vector3i(px, cy, cz), 3, Elements.WATER, BRUSH_HOLLOW, false)
+
+
+func _build_template_tokamak_motor() -> void:
+	set_gravity_dir(0)
+	var cx: int = size_x / 2
+	var cy: int = size_y / 2
+	var cz: int = size_z / 2
+	# Izquierda: Anillo Tokamak de Imanes + Metal con Plasma ionizado en el centro
+	var tx: int = maxi(7, cx - 7)
+	for a in range(8):
+		var ang: float = float(a) * TAU / 8.0
+		var mx: int = tx + int(round(cos(ang) * 4.0))
+		var mz: int = cz + int(round(sin(ang) * 4.0))
+		set_voxel(mx, cy, mz, Elements.MAGNET, 1) # Repeler hacia el centro!
+		set_voxel(mx, cy + 1, mz, Elements.METAL)
+		set_voxel(mx, cy + 2, mz, Elements.LED)
+	paint_brush(Vector3i(tx, cy, cz), 1, Elements.PLASMA, BRUSH_SPHERE, false)
+	# Derecha: Motor Rotatorio 3D con aspas de Metal/Madera + Batería
+	var rx: int = mini(size_x - 7, cx + 7)
+	set_voxel(rx, cy - 1, cz, Elements.BATTERY)
+	set_voxel(rx, cy, cz, Elements.ROTARY_MOTOR, 0) # Eje Y
+	for d in range(1, 5):
+		set_voxel(rx + d, cy, cz, Elements.WOOD)
+		set_voxel(rx - d, cy, cz, Elements.WOOD)
+		set_voxel(rx, cy, cz + d, Elements.METAL)
+		set_voxel(rx, cy, cz - d, Elements.METAL)
+
+
+func _build_template_antimatter_lab() -> void:
+	set_gravity_dir(0)
+	set_night_mode(true)
+	var cx: int = size_x / 2
+	var cy: int = size_y / 2
+	var cz: int = size_z / 2
+	# Izquierda: Anti-Agujero Negro alimentado por Clonador de Hidrógeno
+	var ax: int = maxi(7, cx - 7)
+	set_voxel(ax, cy, cz, Elements.ANTI_VOID, 1)
+	set_voxel(ax - 4, cy, cz, Elements.CLONE, PeriodicTable.z_to_id(1))
+	# Derecha: Botella magnética CERN conteniendo Anti-Oro y Anti-Hierro
+	var bx: int = mini(size_x - 7, cx + 7)
+	for off in [Vector3i(3,0,0), Vector3i(-3,0,0), Vector3i(0,3,0), Vector3i(0,-3,0), Vector3i(0,0,3), Vector3i(0,0,-3)]:
+		set_voxel(bx + off.x, cy + off.y, cz + off.z, Elements.MAGNET, 1)
+	set_voxel(bx, cy, cz, PeriodicTable.z_to_id(79), 0, true)
+	set_voxel(bx + 1, cy, cz, PeriodicTable.z_to_id(26), 0, true)
+	set_voxel(bx - 1, cy, cz, PeriodicTable.z_to_id(1), 0, true)
+
+
 # ==============================================================================
 # BUCLE PRINCIPAL E INPUT
 # ==============================================================================
@@ -1301,6 +1527,17 @@ func _process(delta: float) -> void:
 			_sim_accumulator -= step_time
 			_simulate_step()
 			steps += 1
+
+		_chem_scan_timer += delta
+		if _chem_scan_timer >= 0.4:
+			_chem_scan_timer = 0.0
+			_scan_chem_collection()
+
+		if bool(SettingsManager.get_val("autosave_enabled", true)) and has_unsaved_changes and DisplayServer.get_name() != "headless":
+			_autosave_timer += delta
+			if _autosave_timer >= 90.0:
+				_autosave_timer = 0.0
+				SaveManager.save_autosave(self)
 
 	if _dirty:
 		_rebuild_multimesh()
@@ -1462,6 +1699,7 @@ func clear_world(record_undo: bool = true) -> void:
 	life.fill(0)
 	aux_data.fill(0)
 	temp.fill(Elements.AMBIENT_TEMP)
+	matter_flags.fill(0)
 	_layer_active.fill(0)
 	_pending_explosions.clear()
 	if _bh_stomach.size() == 256:
@@ -1493,12 +1731,13 @@ func get_voxel(x: int, y: int, z: int) -> int:
 	return grid[_idx(x, y, z)]
 
 
-func set_voxel(x: int, y: int, z: int, element_id: int, aux_val: int = -1) -> void:
+func set_voxel(x: int, y: int, z: int, element_id: int, aux_val: int = -1, is_anti: bool = false) -> void:
 	if not _in_bounds(x, y, z):
 		return
 	var i: int = _idx(x, y, z)
 	grid[i] = element_id
 	color_seed[i] = randi() & 0xFF
+	matter_flags[i] = 1 if (is_anti and element_id != Elements.EMPTY and not Elements.is_blackhole_part(element_id)) else 0
 	if aux_val >= 0:
 		aux_data[i] = aux_val
 	elif element_id == Elements.SWITCH:
@@ -1509,8 +1748,10 @@ func set_voxel(x: int, y: int, z: int, element_id: int, aux_val: int = -1) -> vo
 		aux_data[i] = randi() % 4
 	elif element_id == Elements.NOTE_BLOCK:
 		aux_data[i] = randi() % 8
-	elif element_id == Elements.VOID:
+	elif element_id == Elements.VOID or element_id == Elements.ANTI_VOID:
 		aux_data[i] = 1
+	elif element_id == Elements.THRUSTER:
+		aux_data[i] = 2 # Empuja hacia +Y por defecto
 	else:
 		aux_data[i] = 0
 	temp[i] = Elements.get_default_temp(element_id)
@@ -1521,7 +1762,9 @@ func set_voxel(x: int, y: int, z: int, element_id: int, aux_val: int = -1) -> vo
 	elif element_id == Elements.NEUTRON: life[i] = randi_range(36, 72)
 	elif element_id == Elements.PHOTON: life[i] = 48
 	elif element_id == Elements.FIREWORK: life[i] = randi_range(14, 24)
-	elif element_id == Elements.VOID: life[i] = 180
+	elif element_id == Elements.VOID or element_id == Elements.ANTI_VOID: life[i] = 180
+	elif element_id == Elements.STAR_CORE: life[i] = 220
+	elif element_id == Elements.PLASMA: life[i] = randi_range(40, 85)
 	elif element_id == Elements.EVENT_HORIZON: life[i] = 6
 	else:
 		life[i] = 0
@@ -1536,6 +1779,7 @@ func _swap_cells(i1: int, i2: int) -> void:
 	var tmp_l: int = life[i1]; life[i1] = life[i2]; life[i2] = tmp_l
 	var tmp_a: int = aux_data[i1]; aux_data[i1] = aux_data[i2]; aux_data[i2] = tmp_a
 	var tmp_t: float = temp[i1]; temp[i1] = temp[i2]; temp[i2] = tmp_t
+	var tmp_f: int = matter_flags[i1]; matter_flags[i1] = matter_flags[i2]; matter_flags[i2] = tmp_f
 	_updated[i1] = 1
 	_updated[i2] = 1
 	_dirty = true
@@ -1547,11 +1791,13 @@ func _move_cell(from_i: int, to_i: int, to_y: int = -1) -> void:
 	life[to_i] = life[from_i]
 	aux_data[to_i] = aux_data[from_i]
 	temp[to_i] = temp[from_i]
+	matter_flags[to_i] = matter_flags[from_i]
 	grid[from_i] = Elements.EMPTY
 	color_seed[from_i] = 0
 	life[from_i] = 0
 	aux_data[from_i] = 0
 	temp[from_i] = Elements.AMBIENT_TEMP
+	matter_flags[from_i] = 0
 	_updated[to_i] = 1
 	if to_y >= 0: _mark_layer_near(to_y)
 	_dirty = true
@@ -1579,9 +1825,10 @@ func paint_brush(center: Vector3i, radius: int, element_id: int, shape: int = -1
 	var default_aux: int = -1
 	if element_id == Elements.GPUMP: default_aux = clampi(prop_aux, 0, 3)
 	elif element_id == Elements.MAGNET: default_aux = clampi(prop_aux, 0, 1)
-	elif element_id == Elements.VOID: default_aux = clampi(maxi(1, prop_aux), 1, 5)
+	elif element_id == Elements.VOID or element_id == Elements.ANTI_VOID: default_aux = clampi(maxi(1, prop_aux), 1, 5)
 	elif element_id == Elements.SWITCH: default_aux = 1
-	elif element_id == Elements.LASER or element_id == Elements.CANNON: default_aux = clampi(prop_aux, 0, 5)
+	elif element_id == Elements.LASER or element_id == Elements.CANNON or element_id == Elements.ROTARY_MOTOR: default_aux = clampi(prop_aux, 0, 5)
+	elif element_id == Elements.THRUSTER: default_aux = 2 if prop_aux == 0 else clampi(prop_aux, 0, 5)
 	elif element_id == Elements.MIRROR: default_aux = clampi(prop_aux, 0, 2)
 	elif element_id == Elements.NOTE_BLOCK: default_aux = clampi(center.y + prop_aux, 0, 7) % 8
 
@@ -1621,7 +1868,7 @@ func paint_brush(center: Vector3i, radius: int, element_id: int, shape: int = -1
 							_dirty = true; painted_any = true; continue
 				if element_id != Elements.EMPTY and not allow_overwrite and grid[i] != Elements.EMPTY:
 					continue
-				set_voxel(px, py, pz, element_id, default_aux)
+				set_voxel(px, py, pz, element_id, default_aux, anti_paint_mode)
 				painted_any = true
 
 	if painted_any and _sfx != null:
@@ -1701,9 +1948,13 @@ func _update_hover_and_paint(delta: float) -> void:
 		if _in_bounds(inspect_cell.x, inspect_cell.y, inspect_cell.z):
 			var ii: int = _idx(inspect_cell.x, inspect_cell.y, inspect_cell.z)
 			var mat: int = grid[ii]
+			var is_a: bool = matter_flags[ii] != 0
+			var ename_h: String = Elements.get_element_name(mat) if mat != Elements.EMPTY else "Aire"
+			if is_a and mat != Elements.EMPTY:
+				ename_h = "ANTI-" + ename_h
 			_emit_hover_info({
-				"valid": true, "locked": cursor_locked, "element_id": mat,
-				"name": Elements.get_element_name(mat) if mat != Elements.EMPTY else "Aire",
+				"valid": true, "locked": cursor_locked, "element_id": mat, "is_anti": is_a,
+				"name": ename_h,
 				"temp": temp[ii], "aux": aux_data[ii], "life": life[ii], "pos": inspect_cell,
 			})
 
@@ -1915,11 +2166,17 @@ func _simulate_step() -> void:
 					mat == Elements.FIRE or mat == Elements.SMOKE
 					or mat == Elements.SPARK or mat == Elements.NEUTRON
 					or mat == Elements.PHOTON or mat == Elements.FIREWORK
+					or mat == Elements.PLASMA
 				):
 					has_pass2 = true
 					continue
 				if _updated[i] != 0:
 					continue
+
+				# Aniquilación Materia + Antimateria (E = mc²)!
+				if matter_flags[i] != 0 and reactions_enabled and not Elements.is_blackhole_part(mat):
+					if _step_antimatter_annihilate(x, y, z, i, mat):
+						continue
 
 				if CustomElements.is_custom_id(mat):
 					_step_custom(x, y, z, i, mat)
@@ -1957,10 +2214,20 @@ func _simulate_step() -> void:
 						_step_clone(x, y, z, i)
 					Elements.VOID:
 						_step_void(x, y, z, i)
+					Elements.ANTI_VOID:
+						_step_anti_void(x, y, z, i)
 					Elements.EVENT_HORIZON:
 						_step_event_horizon(x, y, z, i)
 					Elements.LIGHT_BLOCK:
 						_step_light_block(x, y, z, i)
+					Elements.ROTARY_MOTOR:
+						_step_rotary_motor(x, y, z, i)
+					Elements.STAR_CORE:
+						_step_star_core(x, y, z, i)
+					Elements.PLANET_CORE:
+						_step_planet_core(x, y, z, i)
+					Elements.THRUSTER:
+						_step_thruster(x, y, z, i)
 					Elements.GPUMP:
 						_step_gpump(x, y, z, i)
 					Elements.MAGNET:
@@ -2007,6 +2274,7 @@ func _simulate_step() -> void:
 						Elements.NEUTRON: _step_neutron(x, y, z, i)
 						Elements.PHOTON: _step_photon(x, y, z, i)
 						Elements.FIREWORK: _step_firework(x, y, z, i)
+						Elements.PLASMA: _step_plasma(x, y, z, i)
 
 
 func _step_thermo(x: int, y: int, z: int, i: int, mat: int) -> bool:
@@ -2044,11 +2312,13 @@ func _step_thermo(x: int, y: int, z: int, i: int, mat: int) -> bool:
 				color_seed[i] = randi() & 0xFF
 				_dirty = true
 				record_mission("cryo_master", 1)
+				record_codex("water_freeze")
 				return true
 			if t >= 100.0:
 				grid[i] = Elements.SMOKE
 				life[i] = randi_range(24, 48)
 				_dirty = true
+				record_codex("water_boil")
 				if _sfx != null: _sfx.play("sizzle")
 				return true
 		Elements.ICE, Elements.SNOW:
@@ -2063,6 +2333,12 @@ func _step_thermo(x: int, y: int, z: int, i: int, mat: int) -> bool:
 				color_seed[i] = randi() & 0xFF
 				_dirty = true
 				record_mission("glass_alchemist", 1)
+				record_codex("sand_to_glass")
+				return true
+		Elements.SMOKE:
+			if t >= 2000.0:
+				set_voxel(x, y, z, Elements.PLASMA)
+				record_codex("plasma_tokamak")
 				return true
 		Elements.STONE:
 			if t >= 1100.0:
@@ -2134,6 +2410,10 @@ func _step_thermo(x: int, y: int, z: int, i: int, mat: int) -> bool:
 			if PeriodicTable.is_chem_id(mat):
 				var cz: int = PeriodicTable.id_to_z(mat)
 				var cfam: int = PeriodicTable.get_family(cz)
+				if PeriodicTable.get_state(cz) == PeriodicTable.STATE_GAS and t >= 2000.0:
+					set_voxel(x, y, z, Elements.PLASMA)
+					record_codex("plasma_tokamak")
+					return true
 				if cz == 1 and t >= 500.0:
 					grid[i] = Elements.FIRE
 					life[i] = 16
@@ -3028,13 +3308,14 @@ func _step_photon(x: int, y: int, z: int, i: int) -> void:
 
 
 func _is_mobile_cell(mat: int, idx_cell: int) -> bool:
-	if mat <= 40:
+	if mat <= 48:
 		return (
 			mat == Elements.SAND or mat == Elements.SNOW or mat == Elements.WATER or mat == Elements.OIL
 			or mat == Elements.LAVA or mat == Elements.ACID or mat == Elements.GUNPOWDER
 			or mat == Elements.NITROGEN or mat == Elements.IRON_DUST or mat == Elements.PLUTONIUM
 			or mat == Elements.CURE or mat == Elements.FIRE or mat == Elements.SMOKE or mat == Elements.SPARK
 			or mat == Elements.NEUTRON or mat == Elements.PHOTON or mat == Elements.FIREWORK or mat == Elements.ANT
+			or mat == Elements.PLASMA
 		)
 	if CustomElements.is_custom_id(mat):
 		var cz: int = CustomElements.id_to_z(mat)
@@ -3128,7 +3409,7 @@ func _step_magnet(x: int, y: int, z: int, i: int) -> void:
 		var py: int = y + dy
 		if py < 0 or py >= size_y: continue
 		var pi: int = _idx(x, py, z)
-		if _updated[pi] == 0 and Elements.is_magnetic(grid[pi]):
+		if _updated[pi] == 0 and (Elements.is_magnetic(grid[pi]) or matter_flags[pi] != 0):
 			var ty: int = py + (signi(dy) if repel else -signi(dy))
 			if ty >= 0 and ty < size_y and grid[_idx(x, ty, z)] == Elements.EMPTY:
 				_move_cell(pi, _idx(x, ty, z), ty)
@@ -3139,7 +3420,7 @@ func _step_magnet(x: int, y: int, z: int, i: int) -> void:
 		var px: int = x + dx; var py: int = y + dy; var pz: int = z + dz
 		if not _in_bounds(px, py, pz): continue
 		var pi: int = _idx(px, py, pz)
-		if _updated[pi] != 0 or not Elements.is_magnetic(grid[pi]): continue
+		if _updated[pi] != 0 or (not Elements.is_magnetic(grid[pi]) and matter_flags[pi] == 0): continue
 		var sx_s: int = signi(dx) if repel else -signi(dx)
 		var sy_s: int = signi(dy) if repel else -signi(dy)
 		var sz_s: int = signi(dz) if repel else -signi(dz)
@@ -3501,7 +3782,419 @@ func _explode_blackhole(cx: int, cy: int, cz: int, level: int) -> void:
 		_sfx.play("boom")
 	_dirty = true
 	if not discovered_z.is_empty():
+		record_codex("new_particle")
 		_handle_bh_discoveries(discovered_z)
+	if placed > 0:
+		record_codex("bh_fusion")
+
+
+# --- ANTIMATERIA, ANTI-AGUJERO NEGRO, MOTOR ROTATORIO, ESTRELLA, PLANETA, PLASMA, PROPULSOR ---
+
+func _step_antimatter_annihilate(x: int, y: int, z: int, i: int, mat: int) -> bool:
+	for off in NEIGHBORS_6:
+		var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+		if not _in_bounds(nx, ny, nz): continue
+		var ni: int = _idx(nx, ny, nz)
+		var nm: int = grid[ni]
+		if nm == Elements.EMPTY or matter_flags[ni] != 0 or Elements.is_blackhole_part(nm) or Elements.is_special_block(nm):
+			continue
+		# ¡ANIQUILACIÓN E = mc²! Explosión escalada por masa atómica Z + fotones gamma!
+		var mass_z: int = PeriodicTable.id_to_z(mat) if PeriodicTable.is_chem_id(mat) else (CustomElements.id_to_z(mat) if CustomElements.is_custom_id(mat) else 20)
+		var blast_r: int = clampi(2 + mass_z / 28, 2, 6)
+		grid[i] = Elements.PHOTON; aux_data[i] = randi() % 6; life[i] = 48; matter_flags[i] = 0; temp[i] = 2600.0
+		grid[ni] = Elements.PLASMA; aux_data[ni] = 0; life[ni] = 45; matter_flags[ni] = 0; temp[ni] = 2800.0
+		_updated[i] = 1; _updated[ni] = 1
+		_queue_explosion(Vector3i(x, y, z), blast_r)
+		record_mission("antimatter_lab", 1)
+		record_codex("antimatter_boom")
+		_dirty = true
+		return true
+	return false
+
+
+func _explode_anti_blackhole(cx: int, cy: int, cz: int, level: int) -> void:
+	# Limpiar anti-singularidad, horizonte blanco y anillo azul-violeta
+	var clean_r: int = level + 3
+	var clean_r_sq: int = clean_r * clean_r
+	for dy in range(-clean_r, clean_r + 1):
+		var py: int = cy + dy
+		if py < 0 or py >= size_y: continue
+		for dz in range(-clean_r, clean_r + 1):
+			var pz: int = cz + dz
+			if pz < 0 or pz >= size_z: continue
+			for dx in range(-clean_r, clean_r + 1):
+				if dx * dx + dy * dy + dz * dz > clean_r_sq: continue
+				var px: int = cx + dx
+				if px < 0 or px >= size_x: continue
+				var pi: int = _idx(px, py, pz)
+				if Elements.is_blackhole_part(grid[pi]):
+					grid[pi] = Elements.EMPTY; life[pi] = 0; aux_data[pi] = 0; matter_flags[pi] = 0; temp[pi] = Elements.AMBIENT_TEMP
+					_updated[pi] = 1; _mark_layer_near(py)
+
+	# Convierte materia normal tragada en su ANTIELEMENTO del MISMO Z (ej: H-1 -> Anti-H-1)!
+	var eject_list: Array[int] = []
+	for mat in range(1, 256):
+		var cnt: int = _bh_stomach[mat]
+		if cnt <= 0: continue
+		var spawn_n: int = mini(cnt, 40)
+		for _k in range(spawn_n):
+			eject_list.append(mat)
+	_bh_stomach.fill(0)
+
+	var max_span: int = maxi(8, mini(mini(size_x, size_z) / 2, 10 + level * 3))
+	var placed: int = 0
+	for fid in eject_list:
+		if placed >= 200: break
+		for _try in range(6):
+			var rx: int = cx + randi_range(-max_span, max_span)
+			var ry: int = cy + randi_range(-mini(max_span, size_y / 2), mini(max_span, size_y / 2))
+			var rz: int = cz + randi_range(-max_span, max_span)
+			if not _in_bounds(rx, ry, rz): continue
+			var ri: int = _idx(rx, ry, rz)
+			if grid[ri] == Elements.EMPTY:
+				set_voxel(rx, ry, rz, fid, -1, true) # ¡Nace como ANTIELEMENTO del mismo Z!
+				_updated[ri] = 1; placed += 1; break
+
+	for _s in range(28 + level * 8):
+		var sx: int = cx + randi_range(-4 - level, 4 + level)
+		var sy: int = cy + randi_range(-4 - level, 4 + level)
+		var sz: int = cz + randi_range(-4 - level, 4 + level)
+		if _in_bounds(sx, sy, sz) and grid[_idx(sx, sy, sz)] == Elements.EMPTY:
+			set_voxel(sx, sy, sz, Elements.SPARK, 165) # Chispas cian-violeta
+			life[_idx(sx, sy, sz)] = randi_range(16, 28); _updated[_idx(sx, sy, sz)] = 1
+
+	explosion_happened.emit(1.3)
+	if _sfx != null: _sfx.play("boom")
+	if placed > 0: record_codex("anti_bh_invert")
+	_dirty = true
+
+
+func _step_anti_void(x: int, y: int, z: int, i: int) -> void:
+	var level: int = clampi(aux_data[i], 1, 5)
+	aux_data[i] = level
+	if life[i] == 0: life[i] = 180
+	var horizon_r: int = 1 if level == 1 else (2 if level <= 3 else 3)
+	var horizon_r_sq: int = horizon_r * horizon_r
+	var ring_in: int = horizon_r + 1
+	var ring_out: int = horizon_r + 2
+	var eaten_this_tick: int = 0
+
+	# Comprobar si está rodeado de bloques especiales
+	var sp_dirs: int = 0; var val_dirs: int = 0
+	for off in NEIGHBORS_6:
+		var found: bool = false; var okd: bool = false
+		for sd in range(1, horizon_r + 3):
+			var tx: int = x + off.x * sd; var ty: int = y + off.y * sd; var tz: int = z + off.z * sd
+			if not _in_bounds(tx, ty, tz): break
+			okd = true
+			if Elements.is_special_block(grid[_idx(tx, ty, tz)]): found = true; break
+		if okd:
+			val_dirs += 1
+			if found: sp_dirs += 1
+	var eat_specials: bool = (val_dirs > 0 and sp_dirs >= maxi(4, val_dirs - 1))
+
+	# Horizonte blanco-azulado (EVENT_HORIZON aux=1) + anillo eléctrico (LIGHT_BLOCK aux=3)
+	for dy in range(-horizon_r, horizon_r + 1):
+		var py: int = y + dy
+		if py < 0 or py >= size_y: continue
+		for dz in range(-horizon_r, horizon_r + 1):
+			var pz: int = z + dz
+			if pz < 0 or pz >= size_z: continue
+			for dx in range(-horizon_r, horizon_r + 1):
+				var dsq: int = dx * dx + dy * dy + dz * dz
+				if dsq == 0 or dsq > horizon_r_sq: continue
+				var px: int = x + dx
+				if px < 0 or px >= size_x: continue
+				var ni: int = _idx(px, py, pz)
+				var nm: int = grid[ni]
+				if nm == Elements.ANTI_VOID or nm == Elements.VOID: continue
+				if Elements.is_special_block(nm) and not eat_specials: continue
+				if nm != Elements.EMPTY and not Elements.is_blackhole_part(nm):
+					_record_bh_eaten(nm); eaten_this_tick += 1
+				grid[ni] = Elements.EVENT_HORIZON; aux_data[ni] = 1; life[ni] = 6; matter_flags[ni] = 0
+				_updated[ni] = 1; _mark_layer_near(py); _dirty = true
+
+	for dz in range(-ring_out, ring_out + 1):
+		var pz: int = z + dz
+		if pz < 0 or pz >= size_z: continue
+		for dx in range(-ring_out, ring_out + 1):
+			var px: int = x + dx
+			if px < 0 or px >= size_x: continue
+			var d2: int = dx * dx + dz * dz
+			if d2 >= ring_in * ring_in and d2 <= ring_out * ring_out:
+				var li: int = _idx(px, y, pz)
+				if grid[li] == Elements.EMPTY or grid[li] == Elements.LIGHT_BLOCK:
+					grid[li] = Elements.LIGHT_BLOCK; aux_data[li] = 3; life[li] = 6; matter_flags[li] = 0
+					color_seed[li] = ((dx * 19 + dz * 29 + _tick_counter * 15) & 0xFF)
+					_updated[li] = 1; _mark_layer_near(y); _dirty = true
+
+	# Succión cercana + pozo gravitacional
+	var near_r: int = horizon_r + 3
+	var near_r_sq: int = near_r * near_r
+	for dy in range(-near_r, near_r + 1):
+		var py: int = y + dy
+		if py < 0 or py >= size_y: continue
+		for dz in range(-near_r, near_r + 1):
+			var pz: int = z + dz
+			if pz < 0 or pz >= size_z: continue
+			for dx in range(-near_r, near_r + 1):
+				var dsq: int = dx * dx + dy * dy + dz * dz
+				if dsq <= horizon_r_sq or dsq > near_r_sq: continue
+				var px: int = x + dx
+				if px < 0 or px >= size_x: continue
+				var pi: int = _idx(px, py, pz)
+				var pm: int = grid[pi]
+				if pm == Elements.EMPTY or _updated[pi] != 0 or Elements.is_blackhole_part(pm): continue
+				if Elements.is_special_block(pm) and not eat_specials: continue
+				if _is_mobile_cell(pm, pi) or randf() < 0.25:
+					if _pull_cell_step(pi, px, py, pz, -signi(dx), -signi(dy), -signi(dz), true):
+						if grid[pi] == Elements.EMPTY: eaten_this_tick += 1
+
+	if eaten_this_tick > 0:
+		var nl: int = int(life[i]) + mini(26, eaten_this_tick * 4)
+		if nl >= 250 and level < 5:
+			aux_data[i] = level + 1; life[i] = 195; _dirty = true
+			if _sfx != null: _sfx.play("pop")
+		else:
+			life[i] = mini(255, nl)
+	elif reactions_enabled and (_tick_counter & 1) == 0:
+		if life[i] <= 2:
+			_explode_anti_blackhole(x, y, z, level)
+			return
+		life[i] -= 1
+
+
+func _step_rotary_motor(x: int, y: int, z: int, i: int) -> void:
+	# Gira 90° en 3D toda la estructura sólida conectada alrededor del eje (X/Y/Z) cuando recibe electricidad!
+	if (_tick_counter % 6) != 0:
+		return
+	if not _has_powered_neighbor(x, y, z):
+		return
+	var mode: int = aux_data[i] % 6
+	var axis: int = mode % 3 # 0=Y, 1=X, 2=Z
+	var ccw: bool = mode >= 3
+	var max_r: int = 6
+
+	# BFS sobre bloques conectados alrededor del motor (excluyendo el propio motor y baterías/interruptores fijos)
+	var visited: Dictionary = {i: true}
+	var queue: Array[Vector3i] = [Vector3i(x, y, z)]
+	var moving: Array[Dictionary] = []
+	while not queue.is_empty() and moving.size() < 120:
+		var cur: Vector3i = queue.pop_front()
+		for off in NEIGHBORS_6:
+			var nx: int = cur.x + off.x; var ny: int = cur.y + off.y; var nz: int = cur.z + off.z
+			if not _in_bounds(nx, ny, nz): continue
+			if abs(nx - x) > max_r or abs(ny - y) > max_r or abs(nz - z) > max_r: continue
+			var ni: int = _idx(nx, ny, nz)
+			if visited.has(ni): continue
+			var nm: int = grid[ni]
+			if nm == Elements.EMPTY or nm == Elements.BATTERY or nm == Elements.SWITCH or nm == Elements.ROTARY_MOTOR or Elements.is_blackhole_part(nm):
+				continue
+			visited[ni] = true
+			queue.append(Vector3i(nx, ny, nz))
+			moving.append({
+				"pos": Vector3i(nx, ny, nz), "idx": ni, "mat": nm, "seed": color_seed[ni],
+				"life": life[ni], "aux": aux_data[ni], "temp": temp[ni], "anti": matter_flags[ni],
+			})
+	if moving.is_empty():
+		return
+
+	# Verificar que todos los destinos rotados 90° estén dentro de límites y libres (o parte del mismo grupo)
+	var dests: Array[Vector3i] = []
+	for item in moving:
+		var p: Vector3i = item["pos"]
+		var dx: int = p.x - x; var dy: int = p.y - y; var dz: int = p.z - z
+		var rx: int = dx; var ry: int = dy; var rz: int = dz
+		if axis == 0: # Giro alrededor de Y
+			rx = -dz if not ccw else dz
+			rz = dx if not ccw else -dx
+		elif axis == 1: # Giro alrededor de X
+			ry = -dz if not ccw else dz
+			rz = dy if not ccw else -dy
+		else: # Giro alrededor de Z
+			rx = -dy if not ccw else dy
+			ry = dx if not ccw else -dx
+		var dp := Vector3i(x + rx, y + ry, z + rz)
+		if not _in_bounds(dp.x, dp.y, dp.z):
+			return
+		var di: int = _idx(dp.x, dp.y, dp.z)
+		if grid[di] != Elements.EMPTY and not visited.has(di):
+			return
+		dests.append(dp)
+
+	# Aplicar rotación atómica en 2 pasos
+	for item in moving:
+		var oi: int = item["idx"]
+		grid[oi] = Elements.EMPTY; life[oi] = 0; aux_data[oi] = 0; matter_flags[oi] = 0; temp[oi] = Elements.AMBIENT_TEMP
+	for k in range(moving.size()):
+		var item: Dictionary = moving[k]
+		var dp: Vector3i = dests[k]
+		var di: int = _idx(dp.x, dp.y, dp.z)
+		grid[di] = item["mat"]; color_seed[di] = item["seed"]; life[di] = item["life"]
+		aux_data[di] = item["aux"]; temp[di] = item["temp"]; matter_flags[di] = item["anti"]
+		_updated[di] = 1; _mark_layer_near(dp.y)
+	record_codex("rotary_gear")
+	_dirty = true
+
+
+func _step_star_core(x: int, y: int, z: int, i: int) -> void:
+	color_seed[i] = randi() & 0xFF
+	temp[i] = 2800.0
+	_dirty = true
+	if life[i] == 0: life[i] = 220
+
+	var fused_h: bool = false
+	# Atrae Hidrógeno (H-1) cercano y lo fusiona en Helio (He-2) emitiendo luz/fotones!
+	for dy in range(-3, 4):
+		var py: int = y + dy
+		if py < 0 or py >= size_y: continue
+		for dz in range(-3, 4):
+			var pz: int = z + dz
+			if pz < 0 or pz >= size_z: continue
+			for dx in range(-3, 4):
+				var dsq: int = dx * dx + dy * dy + dz * dz
+				if dsq == 0 or dsq > 9: continue
+				var px: int = x + dx
+				if px < 0 or px >= size_x: continue
+				var pi: int = _idx(px, py, pz)
+				var pm: int = grid[pi]
+				if pm == PeriodicTable.z_to_id(1) and reactions_enabled:
+					if dsq <= 2:
+						# Fusión estelar H-1 -> He-2!
+						grid[pi] = PeriodicTable.z_to_id(2)
+						temp[pi] = 1800.0; _updated[pi] = 1; fused_h = true
+						record_mission("star_architect", 1)
+						record_codex("star_fusion")
+					else:
+						_pull_cell_step(pi, px, py, pz, -signi(dx), -signi(dy), -signi(dz), false)
+
+	# Emite fotones brillantes ocasionalmente
+	if randf() < 0.14:
+		var d: int = randi() % 6
+		var off: Vector3i = Elements.DIR_6[d]
+		var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+		if _in_bounds(nx, ny, nz) and grid[_idx(nx, ny, nz)] == Elements.EMPTY:
+			set_voxel(nx, ny, nz, Elements.PHOTON, d); _updated[_idx(nx, ny, nz)] = 1
+
+	if fused_h:
+		life[i] = mini(255, int(life[i]) + 18)
+	elif reactions_enabled and (_tick_counter & 1) == 0:
+		if life[i] <= 2:
+			# ¡SUPERNOVA -> NACE UN AGUJERO NEGRO GARGANTÚA!
+			_queue_explosion(Vector3i(x, y, z), 5)
+			set_voxel(x, y, z, Elements.VOID, 2)
+			life[i] = 200
+			record_mission("star_architect", 1)
+			record_codex("supernova_birth")
+			return
+		life[i] -= 1
+
+
+func _step_planet_core(x: int, y: int, z: int, _i: int) -> void:
+	# Gravedad esférica 360° determinista (radio 7) + alcance lejano (radio 13)!
+	var inner_r: int = 7
+	var inner_sq: int = inner_r * inner_r
+	var radius: int = 13
+	var r_sq: int = radius * radius
+	var pulled: bool = false
+	for dy in range(-inner_r, inner_r + 1):
+		var py: int = y + dy
+		if py < 0 or py >= size_y or _layer_active[py] == 0: continue
+		for dz in range(-inner_r, inner_r + 1):
+			var pz: int = z + dz
+			if pz < 0 or pz >= size_z: continue
+			for dx in range(-inner_r, inner_r + 1):
+				var dsq: int = dx * dx + dy * dy + dz * dz
+				if dsq <= 1 or dsq > inner_sq: continue
+				var px: int = x + dx
+				if px < 0 or px >= size_x: continue
+				var pi: int = _idx(px, py, pz)
+				if grid[pi] == Elements.EMPTY or _updated[pi] != 0 or not _is_mobile_cell(grid[pi], pi): continue
+				if _pull_cell_step(pi, px, py, pz, -signi(dx), -signi(dy), -signi(dz), false):
+					pulled = true
+	for _s in range(140):
+		var dx: int = randi_range(-radius, radius); var dy: int = randi_range(-radius, radius); var dz: int = randi_range(-radius, radius)
+		var dsq: int = dx * dx + dy * dy + dz * dz
+		if dsq <= inner_sq or dsq > r_sq: continue
+		var px: int = x + dx; var py: int = y + dy; var pz: int = z + dz
+		if not _in_bounds(px, py, pz): continue
+		var pi: int = _idx(px, py, pz)
+		if grid[pi] == Elements.EMPTY or _updated[pi] != 0 or not _is_mobile_cell(grid[pi], pi): continue
+		if _pull_cell_step(pi, px, py, pz, -signi(dx), -signi(dy), -signi(dz), false):
+			pulled = true
+	if pulled:
+		record_codex("planet_gravity")
+
+
+func _step_plasma(x: int, y: int, z: int, i: int) -> void:
+	if life[i] <= 1:
+		grid[i] = Elements.FIRE if randf() < 0.35 else Elements.EMPTY
+		life[i] = 14 if grid[i] == Elements.FIRE else 0
+		temp[i] = 900.0 if grid[i] == Elements.FIRE else Elements.AMBIENT_TEMP
+		_dirty = true; return
+	life[i] -= 1
+	color_seed[i] = randi() & 0xFF
+	_dirty = true
+	# El Plasma energiza cables metálicos adyacentes (¡generador Tokamak!)
+	for off in NEIGHBORS_6:
+		var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+		if not _in_bounds(nx, ny, nz): continue
+		var ni: int = _idx(nx, ny, nz)
+		var nm: int = grid[ni]
+		if nm == Elements.METAL or (PeriodicTable.is_chem_id(nm) and PeriodicTable.is_conductive_metal(PeriodicTable.id_to_z(nm))):
+			if aux_data[ni] == 0:
+				aux_data[ni] = 5; _updated[ni] = 1
+				record_mission("tokamak_engineer", 1)
+				record_codex("plasma_tokamak")
+	var dx: int = randi_range(-1, 1); var dy: int = randi_range(-1, 1); var dz: int = randi_range(-1, 1)
+	if _in_bounds(x + dx, y + dy, z + dz):
+		var ni: int = _idx(x + dx, y + dy, z + dz)
+		if grid[ni] == Elements.EMPTY:
+			_move_cell(i, ni, y + dy)
+
+
+func _step_thruster(x: int, y: int, z: int, i: int) -> void:
+	# Propulsor 3D: activo si tiene electricidad o fuego/combustible adyacente
+	var powered: bool = _has_powered_neighbor(x, y, z)
+	var fuel_idx: int = -1
+	for off in NEIGHBORS_6:
+		var nx: int = x + off.x; var ny: int = y + off.y; var nz: int = z + off.z
+		if not _in_bounds(nx, ny, nz): continue
+		var ni: int = _idx(nx, ny, nz)
+		var nm: int = grid[ni]
+		if nm == Elements.FIRE or nm == Elements.PLASMA:
+			powered = true
+		elif nm == PeriodicTable.z_to_id(1) or nm == PeriodicTable.z_to_id(8) or nm == Elements.OIL:
+			fuel_idx = ni
+	if not powered:
+		return
+	var d: int = aux_data[i] % 6
+	var fwd: Vector3i = Elements.DIR_6[d]
+	# Expulsar chorro de plasma/fuego hacia atrás (-fwd)
+	for dist in range(1, 4):
+		var ex: int = x - fwd.x * dist; var ey: int = y - fwd.y * dist; var ez: int = z - fwd.z * dist
+		if _in_bounds(ex, ey, ez) and grid[_idx(ex, ey, ez)] == Elements.EMPTY:
+			set_voxel(ex, ey, ez, Elements.PLASMA if (fuel_idx >= 0 and dist == 1) else Elements.FIRE)
+			_updated[_idx(ex, ey, ez)] = 1
+	if fuel_idx >= 0 and randf() < 0.25:
+		grid[fuel_idx] = Elements.EMPTY; life[fuel_idx] = 0; _dirty = true
+	record_codex("rocket_launch")
+	# Impulsar el bloque (y pequeña columna delante de él) hacia adelante cada 2 ticks!
+	if (_tick_counter & 1) == 0:
+		var chain: Array[Vector3i] = [Vector3i(x, y, z)]
+		for step_k in range(1, 6):
+			var px: int = x + fwd.x * step_k; var py: int = y + fwd.y * step_k; var pz: int = z + fwd.z * step_k
+			if not _in_bounds(px, py, pz): return
+			var pm: int = grid[_idx(px, py, pz)]
+			if pm == Elements.EMPTY:
+				# Mover toda la cadena 1 paso hacia fwd (del frente hacia atrás)
+				for c_i in range(chain.size() - 1, -1, -1):
+					var cp: Vector3i = chain[c_i]
+					var np: Vector3i = cp + fwd
+					_move_cell(_idx(cp.x, cp.y, cp.z), _idx(np.x, np.y, np.z), np.y)
+				return
+			if Elements.is_blackhole_part(pm): return
+			chain.append(Vector3i(px, py, pz))
 
 
 func _step_void(x: int, y: int, z: int, i: int) -> void:
@@ -3806,6 +4499,7 @@ func _simulate_step_native() -> void:
 		"life": life,
 		"aux_data": aux_data,
 		"temp": temp,
+		"matter_flags": matter_flags,
 		"layer_active": _layer_active,
 		"pending_explosions": flat_exps,
 		"bh_stomach": _bh_stomach,
@@ -3820,6 +4514,8 @@ func _simulate_step_native() -> void:
 	life = res["life"]
 	aux_data = res["aux_data"]
 	temp = res["temp"]
+	if res.has("matter_flags"):
+		matter_flags = res["matter_flags"]
 	_layer_active = res["layer_active"]
 	if res.has("bh_stomach"):
 		_bh_stomach = res["bh_stomach"]
@@ -3872,6 +4568,32 @@ func _simulate_step_native() -> void:
 	if mv > 0: record_mission("gravity_lift", mv)
 	var mmg: int = int(res.get("m_magnet", 0))
 	if mmg > 0: record_mission("magnet_lord", mmg)
+	var m_am: int = int(res.get("m_antimatter", 0))
+	if m_am > 0:
+		record_mission("antimatter_lab", m_am)
+		record_codex("antimatter_boom")
+	var m_st: int = int(res.get("m_star", 0))
+	if m_st > 0:
+		record_mission("star_architect", m_st)
+		record_codex("star_fusion")
+	var m_tk: int = int(res.get("m_tokamak", 0))
+	if m_tk > 0:
+		record_mission("tokamak_engineer", m_tk)
+		record_codex("plasma_tokamak")
+	var codex_mask: int = int(res.get("codex_mask", 0))
+	if codex_mask != 0:
+		if (codex_mask & 1) != 0: record_codex("bh_fusion")
+		if (codex_mask & 2) != 0: record_codex("anti_bh_invert")
+		if (codex_mask & 4) != 0: record_codex("rotary_gear")
+		if (codex_mask & 8) != 0: record_codex("supernova_birth")
+		if (codex_mask & 16) != 0: record_codex("planet_gravity")
+		if (codex_mask & 32) != 0: record_codex("rocket_launch")
+		if (codex_mask & 64) != 0: record_codex("h2_o2_water")
+		if (codex_mask & 128) != 0: record_codex("new_particle")
+	if mc > 0: record_codex("water_freeze")
+	if mg > 0: record_codex("sand_to_glass")
+	if mn > 0: record_codex("uranium_fission")
+	if mr > 0: record_codex("laser_bounce")
 
 
 func _apply_mm_buffer(mm: MultiMesh, buf: PackedFloat32Array, count: int, cap: int) -> void:
@@ -3900,6 +4622,7 @@ func _rebuild_multimesh_native() -> void:
 		"color_seed": color_seed,
 		"aux_data": aux_data,
 		"temp": temp,
+		"matter_flags": matter_flags,
 		"custom_states": ccache["states"],
 		"custom_flags": ccache["flags"],
 		"custom_colors": ccache["colors"],
@@ -3992,12 +4715,13 @@ func _rebuild_multimesh() -> void:
 						else:
 							var aux: int = aux_data[idx]
 							var t: float = temp[idx]
-							var col: Color = Elements.get_color(mat, color_seed[idx], aux, t)
+							var is_a: bool = matter_flags[idx] != 0
+							var col: Color = Elements.get_color(mat, color_seed[idx], aux, t, is_a)
 							if Elements.is_translucent(mat):
 								_glass_mm.set_instance_transform(glass_count, xf)
 								_glass_mm.set_instance_color(glass_count, col)
 								glass_count += 1
-							elif Elements.is_emissive(mat, aux, t):
+							elif Elements.is_emissive(mat, aux, t, is_a):
 								_emissive_mm.set_instance_transform(emissive_count, xf)
 								_emissive_mm.set_instance_color(emissive_count, col)
 								emissive_count += 1

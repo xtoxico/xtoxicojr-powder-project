@@ -60,6 +60,36 @@ const DEFINITIONS: Array[Dictionary] = [
 		"desc": "Fusiona Oganesón (Og-118) en un Agujero Negro para descubrir una partícula nueva (#119+).",
 		"target": 1,
 	},
+	{
+		"id": "antimatter_lab",
+		"title": "Físico del CERN",
+		"desc": "Provoca una aniquilación Materia + Antimateria (E = mc²).",
+		"target": 1,
+	},
+	{
+		"id": "star_architect",
+		"title": "Forjador de Estrellas",
+		"desc": "Haz que un Núcleo Estelar fusione Hidrógeno en Helio o colapse en Supernova.",
+		"target": 1,
+	},
+	{
+		"id": "tokamak_engineer",
+		"title": "Ingeniero Tokamak",
+		"desc": "Crea Plasma ionizado (>2000 °C) y genera electricidad en Metal.",
+		"target": 1,
+	},
+	{
+		"id": "all_elements",
+		"title": "Coleccionista de la Tabla",
+		"desc": "Consigue tener o crear los 118 elementos químicos de la Tabla Periódica.",
+		"target": 118,
+	},
+	{
+		"id": "all_elements_10s",
+		"title": "Big Bang en 10 Segundos",
+		"desc": "Consigue que los 118 elementos químicos aparezcan al mismo tiempo (ventana máx. 10 s).",
+		"target": 118,
+	},
 ]
 
 
@@ -67,8 +97,9 @@ static func load_progress() -> Dictionary:
 	var prog: Dictionary = {}
 	for d in DEFINITIONS:
 		prog[d["id"]] = 0
-	if FileAccess.file_exists(SAVE_PATH):
-		var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var path: String = ProfileManager.get_profile_file("missions")
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open(path, FileAccess.READ)
 		if f != null:
 			var parsed: Variant = JSON.parse_string(f.get_as_text())
 			f.close()
@@ -80,7 +111,8 @@ static func load_progress() -> Dictionary:
 
 
 static func save_progress(prog: Dictionary) -> void:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var path: String = ProfileManager.get_profile_file("missions")
+	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(prog))
 		f.close()

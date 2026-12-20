@@ -135,13 +135,55 @@ var _particle_queue: Array[int] = []
 var _was_paused_before_naming: bool = false
 var _custom_ptable_row: HFlowContainer
 
-# Pantalla de Inicio / Menú Principal
+# Pantalla de Inicio / Menú Principal + v1.0 Modales (Ajustes, Códex, Ayuda, Confirmar, Timelapse)
 var _main_menu_overlay: ColorRect
 var _menu_continue_btn: Button
 var _menu_new_box: VBoxContainer
 var _menu_missions_btn: Button
+var _menu_codex_btn: Button
+var _menu_autosave_btn: Button
+var _menu_profile_label: Label
+var _menu_profile_row: HFlowContainer
+var _menu_new_prof_input: LineEdit
 var _has_started_session: bool = false
 var _paused_before_menu: bool = false
+
+var _anti_mode_btn: Button
+var _ptable_anti_btn: Button
+var _codex_btn_hud: Button
+var _timelapse_btn: Button
+
+var _codex_overlay: ColorRect
+var _codex_list_vbox: VBoxContainer
+var _codex_progress_lbl: Label
+
+var _settings_overlay: ColorRect
+var _set_vol_slider: HSlider
+var _set_vol_lbl: Label
+var _set_sound_cb: CheckButton
+var _set_bloom_cb: CheckButton
+var _set_bloom_slider: HSlider
+var _set_cam_slider: HSlider
+var _set_cam_lbl: Label
+var _set_speed_opt: OptionButton
+var _set_fs_cb: CheckButton
+var _set_autoupd_cb: CheckButton
+var _set_autosave_cb: CheckButton
+
+var _help_overlay: ColorRect
+
+var _confirm_overlay: ColorRect
+var _confirm_label: Label
+var _confirm_pending_action: Callable
+
+var _timelapse_perm_overlay: ColorRect
+var _timelapse_bar: PanelContainer
+var _timelapse_bar_lbl: Label
+var _timelapse_recording: bool = false
+var _timelapse_timer: float = 0.0
+var _timelapse_frames: int = 0
+var _timelapse_dir: String = ""
+var _timelapse_session_name: String = ""
 
 var _api_origin: String = ""
 var _http_list: HTTPRequest
@@ -194,9 +236,13 @@ func _ready() -> void:
 		_world.missions_updated.connect(_on_missions_updated)
 		_world.new_particle_discovered.connect(_on_new_particle_discovered)
 		_world.custom_elements_changed.connect(_refresh_custom_ptable_shelf)
+		_world.anti_paint_mode_changed.connect(_on_anti_paint_mode_changed)
+		_world.codex_updated.connect(_on_codex_updated)
+		_world.reaction_discovered.connect(_on_reaction_discovered)
 
 		_on_world_resized(_world.size_x, _world.size_y, _world.size_z)
 		_on_element_changed(_world.current_element)
+		_on_anti_paint_mode_changed(_world.anti_paint_mode)
 		_on_tool_mode_changed(_world.tool_mode)
 		_on_brush_size_changed(_world.brush_radius)
 		_on_brush_shape_changed(_world.brush_shape)
@@ -215,8 +261,10 @@ func _ready() -> void:
 		_on_sound_enabled_changed(_world.is_sound_enabled())
 		_on_cursor_lock_changed(_world.cursor_locked)
 		_on_missions_updated(_world.mission_progress)
+		_on_codex_updated(_world.codex_discovered)
 		_on_project_changed(_world.current_project_name, "")
 		_update_aux_buttons(_world.prop_aux)
+		_apply_all_settings()
 
 
 func _detect_api_origin() -> String:
@@ -269,6 +317,11 @@ func _process(delta: float) -> void:
 			JavaScriptBridge.eval("window.__powderImportJson = '';", true)
 			_waiting_web_import = false
 			_import_json_text(imported)
+	if _timelapse_recording:
+		_timelapse_timer += delta
+		if _timelapse_timer >= 0.30:
+			_timelapse_timer = 0.0
+			_capture_timelapse_frame()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -279,12 +332,22 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F9:
 			_set_photo_mode(not _photo_mode)
+		elif event.keycode == KEY_F11 and not OS.has_feature("web"):
+			var fs_now: bool = not bool(SettingsManager.get_val("fullscreen", false))
+			SettingsManager.set_val("fullscreen", fs_now)
+			SettingsManager.apply_fullscreen(fs_now)
+			if _set_fs_cb != null: _set_fs_cb.set_pressed_no_signal(fs_now)
 		elif event.keycode == KEY_F4:
 			var open_now: bool = _ptable_overlay != null and _ptable_overlay.visible
 			_set_ptable_open(not open_now)
 		elif event.keycode == KEY_ESCAPE:
 			if _photo_mode: _set_photo_mode(false)
 			elif _particle_overlay != null and _particle_overlay.visible: return
+			elif _confirm_overlay != null and _confirm_overlay.visible: _confirm_overlay.visible = false
+			elif _timelapse_perm_overlay != null and _timelapse_perm_overlay.visible: _timelapse_perm_overlay.visible = false
+			elif _settings_overlay != null and _settings_overlay.visible: _set_settings_open(false)
+			elif _codex_overlay != null and _codex_overlay.visible: _set_codex_open(false)
+			elif _help_overlay != null and _help_overlay.visible: _set_help_open(false)
 			elif _about_overlay != null and _about_overlay.visible: _set_about_open(false)
 			elif _ptable_overlay != null and _ptable_overlay.visible: _set_ptable_open(false)
 			elif _creations_overlay != null and _creations_overlay.visible: _set_creations_open(false)
@@ -423,6 +486,15 @@ func _build_ui() -> void:
 	ptable_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.24, 0.18, 0.54, 0.95), Color(0.65, 0.50, 1.0, 1.0)))
 	ptable_btn.pressed.connect(func() -> void: _set_ptable_open(true))
 	left_vbox.add_child(ptable_btn)
+
+	_anti_mode_btn = Button.new()
+	_anti_mode_btn.text = "⚛ Modo Anti- (Antimateria): OFF"
+	_anti_mode_btn.add_theme_font_size_override("font_size", 11)
+	_anti_mode_btn.focus_mode = Control.FOCUS_NONE
+	_anti_mode_btn.pressed.connect(func() -> void:
+		if _world != null: _world.toggle_anti_paint_mode()
+	)
+	left_vbox.add_child(_anti_mode_btn)
 
 	# Buscador instantáneo (busca en los 40 materiales + los 118 elementos químicos!)
 	_search_input = LineEdit.new()
@@ -609,6 +681,36 @@ func _build_ui() -> void:
 	photo_btn.pressed.connect(func() -> void: _set_photo_mode(true))
 	top_row2.add_child(photo_btn)
 
+	# Fila 2b: Timelapse | Códex Reacciones | Ayuda ?
+	var top_row2b := HBoxContainer.new()
+	top_row2b.add_theme_constant_override("separation", 4)
+	right_vbox.add_child(top_row2b)
+
+	_timelapse_btn = Button.new()
+	_timelapse_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_timelapse_btn.text = "🎥 Timelapse"
+	_timelapse_btn.add_theme_font_size_override("font_size", 10)
+	_timelapse_btn.focus_mode = Control.FOCUS_NONE
+	_timelapse_btn.pressed.connect(_on_timelapse_btn_pressed)
+	top_row2b.add_child(_timelapse_btn)
+
+	_codex_btn_hud = Button.new()
+	_codex_btn_hud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_codex_btn_hud.text = "📖 Códex (0/%d)" % ReactionsCodex.DEFINITIONS.size()
+	_codex_btn_hud.add_theme_font_size_override("font_size", 10)
+	_codex_btn_hud.focus_mode = Control.FOCUS_NONE
+	_codex_btn_hud.add_theme_stylebox_override("normal", _make_accent_style(Color(0.20, 0.24, 0.48, 0.95), Color(0.55, 0.68, 1.0, 0.95)))
+	_codex_btn_hud.pressed.connect(func() -> void: _set_codex_open(true))
+	top_row2b.add_child(_codex_btn_hud)
+
+	var help_btn := Button.new()
+	help_btn.text = "❓"
+	help_btn.tooltip_text = "Controles y Ayuda Rápida"
+	help_btn.add_theme_font_size_override("font_size", 10)
+	help_btn.focus_mode = Control.FOCUS_NONE
+	help_btn.pressed.connect(func() -> void: _set_help_open(true))
+	top_row2b.add_child(help_btn)
+
 	# Fila 3: Reiniciar | Deshacer | Reacciones [F3]
 	var quick_row := HBoxContainer.new()
 	quick_row.add_theme_constant_override("separation", 4)
@@ -725,6 +827,11 @@ func _build_ui() -> void:
 	_build_stamps_modal(root)
 	_build_missions_modal(root)
 	_build_ptable_modal(root)
+	_build_codex_modal(root)
+	_build_settings_modal(root)
+	_build_help_modal(root)
+	_build_confirm_modal(root)
+	_build_timelapse_ui(root)
 	_build_update_banner(root)
 	_build_about_modal(root)
 	_build_particle_modal(root)
@@ -1593,7 +1700,7 @@ func _build_creations_modal(root: Control) -> void:
 		sz_row.add_child(mb)
 
 	var new_lbl := Label.new()
-	new_lbl.text = "Plantillas listas para jugar (12 mundos)"
+	new_lbl.text = "Plantillas listas para jugar (%d mundos)" % SaveManager.TEMPLATES.size()
 	new_lbl.add_theme_font_size_override("font_size", 12)
 	vbox.add_child(new_lbl)
 
@@ -1855,6 +1962,14 @@ func _build_ptable_modal(root: Control) -> void:
 	mtitle.add_theme_font_size_override("font_size", 17)
 	mtitle.add_theme_color_override("font_color", Color(0.84, 0.76, 1.0, 1.0))
 	header.add_child(mtitle)
+
+	_ptable_anti_btn = Button.new()
+	_ptable_anti_btn.text = "⚛ Anti-: OFF"
+	_ptable_anti_btn.focus_mode = Control.FOCUS_NONE
+	_ptable_anti_btn.pressed.connect(func() -> void:
+		if _world != null: _world.toggle_anti_paint_mode()
+	)
+	header.add_child(_ptable_anti_btn)
 
 	_ptable_search = LineEdit.new()
 	_ptable_search.custom_minimum_size = Vector2(260, 0)
@@ -2335,10 +2450,17 @@ func _on_hover_info_changed(info: Dictionary) -> void:
 	var t: float = float(info.get("temp", 22.0))
 	var aux: int = int(info.get("aux", 0))
 	var pos: Vector3i = info.get("pos", Vector3i.ZERO)
+	var is_anti: bool = bool(info.get("is_anti", false))
 	var extra: String = ""
 	var eid: int = int(info.get("element_id", 0))
 	if eid == Elements.GPUMP: extra = "  •  Modo: %s" % (["Atraer", "Elevador ↑", "Repeler", "Eléctrico"][clampi(aux, 0, 3)])
 	elif eid == Elements.VOID: extra = "  •  Nivel %d  •  Energía %d%%" % [clampi(aux, 1, 5), int(round(float(int(info.get("life", 180))) / 255.0 * 100.0))]
+	elif eid == Elements.ANTI_VOID: extra = "  •  Anti-Nivel %d  •  Energía %d%%" % [clampi(aux, 1, 5), int(round(float(int(info.get("life", 180))) / 255.0 * 100.0))]
+	elif eid == Elements.ROTARY_MOTOR: extra = "  •  %s" % (["Eje Y ↻", "Eje X ↻", "Eje Z ↻", "Eje Y ↺", "Eje X ↺", "Eje Z ↺"][aux % 6])
+	elif eid == Elements.STAR_CORE: extra = "  •  Combustible H: %d%%" % int(round(float(int(info.get("life", 220))) / 255.0 * 100.0))
+	elif eid == Elements.PLANET_CORE: extra = "  •  Gravedad 360°"
+	elif eid == Elements.PLASMA: extra = "  •  Gas ionizado (Tokamak)"
+	elif eid == Elements.THRUSTER: extra = "  •  Empuje %s" % (["+X", "-X", "+Y", "-Y", "+Z", "-Z"][aux % 6])
 	elif eid == Elements.EVENT_HORIZON: extra = "  •  Horizonte de sucesos"
 	elif eid == Elements.LIGHT_BLOCK: extra = "  •  %s" % ("Anillo de Einstein" if aux >= 1 else "Luz pura")
 	elif eid == Elements.MAGNET: extra = "  •  Polo: %s" % ("Repeler" if aux == 1 else "Atraer")
@@ -2348,8 +2470,10 @@ func _on_hover_info_changed(info: Dictionary) -> void:
 	elif eid == Elements.MIRROR: extra = "  •  Reflejo: %d" % (aux % 3)
 	elif eid == Elements.CLONE and aux != 0: extra = "  •  Copia: %s" % Elements.get_element_name(aux)
 	var lock_prefix: String = "[CURSOR FIJO Y]  " if bool(info.get("locked", false)) else ""
-	_inspector_label.text = "%s%s  •  %.0f °C%s  •  (%d, %d, %d)" % [lock_prefix, ename, t, extra, pos.x, pos.y, pos.z]
-	_inspector_label.add_theme_color_override("font_color", Elements.get_thermal_color(t).lerp(Color.WHITE, 0.35))
+	var anti_prefix: String = "[ANTIMATERIA]  " if is_anti else ""
+	_inspector_label.text = "%s%s%s  •  %.0f °C%s  •  (%d, %d, %d)" % [lock_prefix, anti_prefix, ename, t, extra, pos.x, pos.y, pos.z]
+	var col_i: Color = Color(0.95, 0.55, 1.0, 1.0) if is_anti else Elements.get_thermal_color(t).lerp(Color.WHITE, 0.35)
+	_inspector_label.add_theme_color_override("font_color", col_i)
 	_inspector_panel.visible = true
 
 
@@ -2376,10 +2500,27 @@ func _on_project_changed(project_name: String, status_message: String) -> void:
 
 func _on_element_changed(element_id: int) -> void:
 	for id in _element_buttons: _style_active_btn(_element_buttons[id], id == element_id)
+	var is_a: bool = _world != null and _world.anti_paint_mode and element_id != Elements.EMPTY and not Elements.is_blackhole_part(element_id)
 	if _active_elem_label != null:
-		_active_elem_label.text = Elements.get_element_name(element_id)
+		_active_elem_label.text = ("Anti-" if is_a else "") + Elements.get_element_name(element_id)
 	if _active_elem_swatch != null:
-		_active_elem_swatch.color = Elements.get_color(element_id, 128)
+		_active_elem_swatch.color = Elements.get_color(element_id, 128, 0, Elements.AMBIENT_TEMP, is_a)
+
+
+func _on_anti_paint_mode_changed(enabled: bool) -> void:
+	if _anti_mode_btn != null:
+		_anti_mode_btn.text = "⚛ Modo Anti- (Antimateria): ON" if enabled else "⚛ Modo Anti- (Antimateria): OFF"
+		if enabled:
+			_anti_mode_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.46, 0.14, 0.62, 0.98), Color(0.95, 0.45, 1.0, 1.0)))
+			_anti_mode_btn.add_theme_stylebox_override("hover", _make_accent_style(Color(0.56, 0.18, 0.72, 1.0), Color.WHITE))
+		else:
+			_anti_mode_btn.remove_theme_stylebox_override("normal")
+			_anti_mode_btn.remove_theme_stylebox_override("hover")
+	if _ptable_anti_btn != null:
+		_ptable_anti_btn.text = "⚛ Anti-: ON" if enabled else "⚛ Anti-: OFF"
+		_style_active_btn(_ptable_anti_btn, enabled, Color(0.95, 0.45, 1.0, 1.0))
+	if _world != null:
+		_on_element_changed(_world.current_element)
 
 
 func _on_reactions_enabled_changed(enabled: bool) -> void:
@@ -3020,29 +3161,34 @@ func _refresh_custom_ptable_shelf() -> void:
 
 
 # ==============================================================================
-# PANTALLA DE INICIO / MENÚ PRINCIPAL
+# PANTALLA DE INICIO / MENÚ PRINCIPAL (CON PERFILES, AUTOGUARDADO Y AJUSTES)
 # ==============================================================================
 
 func _build_main_menu_overlay(root: Control) -> void:
 	_main_menu_overlay = ColorRect.new()
 	_main_menu_overlay.name = "MainMenuOverlay"
 	_main_menu_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_main_menu_overlay.color = Color(0.05, 0.06, 0.10, 0.80)
+	_main_menu_overlay.color = Color(0.05, 0.06, 0.10, 0.82)
 	_main_menu_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(_main_menu_overlay)
 
 	var card := PanelContainer.new()
 	card.set_anchors_preset(Control.PRESET_CENTER)
-	card.offset_left = -265
-	card.offset_right = 265
-	card.offset_top = -310
-	card.offset_bottom = 310
+	card.offset_left = -285
+	card.offset_right = 285
+	card.offset_top = -335
+	card.offset_bottom = 335
 	card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.96), Color(0.32, 0.72, 0.98, 0.88)))
 	_main_menu_overlay.add_child(card)
 
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	card.add_child(scroll)
+
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
-	card.add_child(vb)
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 7)
+	scroll.add_child(vb)
 
 	# Cabecera con logo del estudio + título
 	var top_box := HBoxContainer.new()
@@ -3051,7 +3197,7 @@ func _build_main_menu_overlay(root: Control) -> void:
 	vb.add_child(top_box)
 
 	var logo_tr := TextureRect.new()
-	logo_tr.custom_minimum_size = Vector2(124, 124)
+	logo_tr.custom_minimum_size = Vector2(110, 110)
 	logo_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	if ResourceLoader.exists("res://assets/team_logo.png"):
@@ -3060,17 +3206,17 @@ func _build_main_menu_overlay(root: Control) -> void:
 
 	var title_col := VBoxContainer.new()
 	title_col.alignment = BoxContainer.ALIGNMENT_CENTER
-	title_col.add_theme_constant_override("separation", 3)
+	title_col.add_theme_constant_override("separation", 2)
 	top_box.add_child(title_col)
 
 	var t1 := Label.new()
 	t1.text = "xtoxicojr\npowder project"
-	t1.add_theme_font_size_override("font_size", 22)
+	t1.add_theme_font_size_override("font_size", 21)
 	t1.add_theme_color_override("font_color", Color(0.98, 0.84, 0.40, 1.0))
 	title_col.add_child(t1)
 
 	var t2 := Label.new()
-	t2.text = "v%s  •  Sandbox 3D de Físicas y Química" % AppUpdater.APP_VERSION
+	t2.text = "v%s  •  Edición Universo" % AppUpdater.APP_VERSION
 	t2.add_theme_font_size_override("font_size", 11)
 	t2.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0, 1.0))
 	title_col.add_child(t2)
@@ -3081,24 +3227,86 @@ func _build_main_menu_overlay(root: Control) -> void:
 	t3.add_theme_color_override("font_color", Color(0.75, 0.80, 0.90, 0.90))
 	title_col.add_child(t3)
 
-	vb.add_child(HSeparator.new())
+	# Selector de Perfiles Familiares
+	var prof_panel := PanelContainer.new()
+	prof_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.11, 0.14, 0.22, 0.92), Color(0.32, 0.48, 0.72, 0.65)))
+	vb.add_child(prof_panel)
+
+	var pvb := VBoxContainer.new()
+	pvb.add_theme_constant_override("separation", 4)
+	prof_panel.add_child(pvb)
+
+	var phdr := HBoxContainer.new()
+	phdr.add_theme_constant_override("separation", 6)
+	pvb.add_child(phdr)
+
+	_menu_profile_label = Label.new()
+	_menu_profile_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_profile_label.text = "👤 Perfil: %s" % ProfileManager.get_active_name()
+	_menu_profile_label.add_theme_font_size_override("font_size", 11)
+	_menu_profile_label.add_theme_color_override("font_color", Color(0.66, 0.94, 0.84, 1.0))
+	phdr.add_child(_menu_profile_label)
+
+	_menu_new_prof_input = LineEdit.new()
+	_menu_new_prof_input.custom_minimum_size = Vector2(120, 0)
+	_menu_new_prof_input.placeholder_text = "Nuevo perfil..."
+	_menu_new_prof_input.max_length = 16
+	_menu_new_prof_input.add_theme_font_size_override("font_size", 10)
+	phdr.add_child(_menu_new_prof_input)
+
+	var add_prof_btn := Button.new()
+	add_prof_btn.text = "+"
+	add_prof_btn.focus_mode = Control.FOCUS_NONE
+	add_prof_btn.add_theme_font_size_override("font_size", 11)
+	add_prof_btn.pressed.connect(func() -> void:
+		var nm: String = _menu_new_prof_input.text.strip_edges()
+		if nm.is_empty(): return
+		var entry: Dictionary = ProfileManager.create_profile(nm)
+		_menu_new_prof_input.text = ""
+		_switch_profile(str(entry["id"]))
+	)
+	phdr.add_child(add_prof_btn)
+
+	_menu_profile_row = HFlowContainer.new()
+	_menu_profile_row.add_theme_constant_override("h_separation", 4)
+	_menu_profile_row.add_theme_constant_override("v_separation", 4)
+	pvb.add_child(_menu_profile_row)
+	_refresh_profile_buttons()
 
 	# 1. Continuar partida (solo visible si ya entraste al juego)
 	_menu_continue_btn = Button.new()
 	_menu_continue_btn.text = "▶  Continuar partida"
-	_menu_continue_btn.custom_minimum_size = Vector2(0, 40)
-	_menu_continue_btn.add_theme_font_size_override("font_size", 14)
+	_menu_continue_btn.custom_minimum_size = Vector2(0, 36)
+	_menu_continue_btn.add_theme_font_size_override("font_size", 13)
 	_menu_continue_btn.focus_mode = Control.FOCUS_NONE
 	_menu_continue_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.14, 0.50, 0.30, 0.96), Color(0.38, 0.96, 0.58, 1.0)))
 	_menu_continue_btn.visible = false
 	_menu_continue_btn.pressed.connect(_close_main_menu)
 	vb.add_child(_menu_continue_btn)
 
-	# 2. Nueva partida (despliega selector de tamaño + empezar rápido)
+	# 1b. Recuperar autoguardado de seguridad (si existe)
+	_menu_autosave_btn = Button.new()
+	_menu_autosave_btn.text = "💾  Recuperar último autoguardado"
+	_menu_autosave_btn.custom_minimum_size = Vector2(0, 34)
+	_menu_autosave_btn.add_theme_font_size_override("font_size", 12)
+	_menu_autosave_btn.focus_mode = Control.FOCUS_NONE
+	_menu_autosave_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.18, 0.42, 0.36, 0.96), Color(0.40, 0.92, 0.72, 1.0)))
+	_menu_autosave_btn.visible = SaveManager.has_autosave()
+	_menu_autosave_btn.pressed.connect(func() -> void:
+		var payload: Dictionary = SaveManager.load_autosave()
+		if not payload.is_empty() and _world != null:
+			_world.apply_loaded_payload(payload)
+			_has_started_session = true
+			_close_main_menu()
+			_show_toast("¡Autoguardado recuperado!")
+	)
+	vb.add_child(_menu_autosave_btn)
+
+	# 2. Nueva partida (despliega selector de tamaño + confirmación si hay cambios)
 	var new_btn := Button.new()
 	new_btn.text = "✦  Nueva partida (elegir tamaño)"
-	new_btn.custom_minimum_size = Vector2(0, 38)
-	new_btn.add_theme_font_size_override("font_size", 14)
+	new_btn.custom_minimum_size = Vector2(0, 36)
+	new_btn.add_theme_font_size_override("font_size", 13)
 	new_btn.focus_mode = Control.FOCUS_NONE
 	new_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.16, 0.40, 0.72, 0.96), Color(0.45, 0.78, 1.0, 1.0)))
 	new_btn.pressed.connect(func() -> void:
@@ -3134,20 +3342,22 @@ func _build_main_menu_overlay(root: Control) -> void:
 		mb.add_theme_font_size_override("font_size", 11)
 		mb.focus_mode = Control.FOCUS_NONE
 		mb.pressed.connect(func() -> void:
-			if _world != null:
-				_world.resize_world(msz.x, msz.y, msz.z, false)
-				_world.new_empty_world()
-			_has_started_session = true
-			_menu_new_box.visible = false
-			_close_main_menu()
+			var do_new := func() -> void:
+				if _world != null:
+					_world.resize_world(msz.x, msz.y, msz.z, false)
+					_world.new_empty_world()
+				_has_started_session = true
+				_menu_new_box.visible = false
+				_close_main_menu()
+			_confirm_if_unsaved("Crear un mundo nuevo borrará la escena actual si no la guardas.", do_new)
 		)
 		sz_grid.add_child(mb)
 
-	# 3. Jugar escena de muestra / Cargar creación / Plantillas
+	# 3. Escena de muestra + Cargar creación / Plantillas
 	var demo_btn := Button.new()
 	demo_btn.text = "🧪  Entrar a la escena de muestra"
-	demo_btn.custom_minimum_size = Vector2(0, 36)
-	demo_btn.add_theme_font_size_override("font_size", 13)
+	demo_btn.custom_minimum_size = Vector2(0, 34)
+	demo_btn.add_theme_font_size_override("font_size", 12)
 	demo_btn.focus_mode = Control.FOCUS_NONE
 	demo_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.22, 0.28, 0.44, 0.95), Color(0.55, 0.72, 0.96, 0.90)))
 	demo_btn.pressed.connect(func() -> void:
@@ -3157,28 +3367,65 @@ func _build_main_menu_overlay(root: Control) -> void:
 	vb.add_child(demo_btn)
 
 	var load_btn := Button.new()
-	load_btn.text = "📂  Cargar creación guardada / 13 Plantillas"
-	load_btn.custom_minimum_size = Vector2(0, 36)
-	load_btn.add_theme_font_size_override("font_size", 13)
+	load_btn.text = "📂  Cargar creación guardada / %d Plantillas" % SaveManager.TEMPLATES.size()
+	load_btn.custom_minimum_size = Vector2(0, 34)
+	load_btn.add_theme_font_size_override("font_size", 12)
 	load_btn.focus_mode = Control.FOCUS_NONE
 	load_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.18, 0.36, 0.46, 0.95), Color(0.36, 0.85, 0.92, 0.90)))
-	load_btn.pressed.connect(func() -> void:
-		_set_creations_open(true)
-	)
+	load_btn.pressed.connect(func() -> void: _set_creations_open(true))
 	vb.add_child(load_btn)
 
+	# Fila: Retos | Enciclopedia de Reacciones
+	var prog_row := HBoxContainer.new()
+	prog_row.add_theme_constant_override("separation", 6)
+	vb.add_child(prog_row)
+
 	_menu_missions_btn = Button.new()
-	_menu_missions_btn.text = "🏆  Retos (0/%d) Científicos" % Missions.DEFINITIONS.size()
+	_menu_missions_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_missions_btn.text = "🏆 Retos (0/%d)" % Missions.DEFINITIONS.size()
 	_menu_missions_btn.custom_minimum_size = Vector2(0, 34)
-	_menu_missions_btn.add_theme_font_size_override("font_size", 12)
+	_menu_missions_btn.add_theme_font_size_override("font_size", 11)
 	_menu_missions_btn.focus_mode = Control.FOCUS_NONE
 	_menu_missions_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.42, 0.30, 0.12, 0.95), Color(0.96, 0.78, 0.28, 0.95)))
 	_menu_missions_btn.pressed.connect(func() -> void: _set_missions_open(true))
-	vb.add_child(_menu_missions_btn)
+	prog_row.add_child(_menu_missions_btn)
+
+	_menu_codex_btn = Button.new()
+	_menu_codex_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_codex_btn.text = "📖 Reacciones (0/%d)" % ReactionsCodex.DEFINITIONS.size()
+	_menu_codex_btn.custom_minimum_size = Vector2(0, 34)
+	_menu_codex_btn.add_theme_font_size_override("font_size", 11)
+	_menu_codex_btn.focus_mode = Control.FOCUS_NONE
+	_menu_codex_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.22, 0.24, 0.50, 0.95), Color(0.58, 0.68, 1.0, 0.95)))
+	_menu_codex_btn.pressed.connect(func() -> void: _set_codex_open(true))
+	prog_row.add_child(_menu_codex_btn)
+
+	# Fila: Ajustes | Controles y Ayuda
+	var util_row := HBoxContainer.new()
+	util_row.add_theme_constant_override("separation", 6)
+	vb.add_child(util_row)
+
+	var settings_btn := Button.new()
+	settings_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	settings_btn.text = "⚙  Ajustes"
+	settings_btn.custom_minimum_size = Vector2(0, 32)
+	settings_btn.add_theme_font_size_override("font_size", 12)
+	settings_btn.focus_mode = Control.FOCUS_NONE
+	settings_btn.pressed.connect(func() -> void: _set_settings_open(true))
+	util_row.add_child(settings_btn)
+
+	var controls_btn := Button.new()
+	controls_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	controls_btn.text = "❓  Controles y Ayuda"
+	controls_btn.custom_minimum_size = Vector2(0, 32)
+	controls_btn.add_theme_font_size_override("font_size", 12)
+	controls_btn.focus_mode = Control.FOCUS_NONE
+	controls_btn.pressed.connect(func() -> void: _set_help_open(true))
+	util_row.add_child(controls_btn)
 
 	var team_btn := Button.new()
 	team_btn.text = "🚀  Equipo, Créditos y Actualizaciones"
-	team_btn.custom_minimum_size = Vector2(0, 34)
+	team_btn.custom_minimum_size = Vector2(0, 32)
 	team_btn.add_theme_font_size_override("font_size", 12)
 	team_btn.focus_mode = Control.FOCUS_NONE
 	team_btn.pressed.connect(func() -> void: _set_about_open(true))
@@ -3187,11 +3434,13 @@ func _build_main_menu_overlay(root: Control) -> void:
 	if not OS.has_feature("web"):
 		var quit_btn := Button.new()
 		quit_btn.text = "✖  Salir del juego"
-		quit_btn.custom_minimum_size = Vector2(0, 36)
-		quit_btn.add_theme_font_size_override("font_size", 13)
+		quit_btn.custom_minimum_size = Vector2(0, 34)
+		quit_btn.add_theme_font_size_override("font_size", 12)
 		quit_btn.focus_mode = Control.FOCUS_NONE
 		quit_btn.add_theme_stylebox_override("normal", _make_accent_style(Color(0.48, 0.14, 0.18, 0.95), Color(1.0, 0.40, 0.42, 0.95)))
-		quit_btn.pressed.connect(func() -> void: get_tree().quit(0))
+		quit_btn.pressed.connect(func() -> void:
+			_confirm_if_unsaved("Tienes cambios sin guardar en tu escena antes de salir.", func() -> void: get_tree().quit(0))
+		)
 		vb.add_child(quit_btn)
 
 	var foot := Label.new()
@@ -3213,6 +3462,36 @@ func _build_main_menu_overlay(root: Control) -> void:
 			_world.toggle_pause()
 
 
+func _refresh_profile_buttons() -> void:
+	if _menu_profile_row == null: return
+	for ch in _menu_profile_row.get_children(): ch.queue_free()
+	var active_id: String = ProfileManager.get_active_id()
+	if _menu_profile_label != null:
+		_menu_profile_label.text = "👤 Perfil: %s" % ProfileManager.get_active_name()
+	for p in ProfileManager.list_profiles():
+		var pid: String = str(p["id"])
+		var b := Button.new()
+		b.text = str(p["name"])
+		b.add_theme_font_size_override("font_size", 10)
+		b.focus_mode = Control.FOCUS_NONE
+		_style_active_btn(b, pid == active_id, Color(0.45, 0.95, 0.75, 1.0))
+		b.pressed.connect(func() -> void: _switch_profile(pid))
+		_menu_profile_row.add_child(b)
+
+
+func _switch_profile(pid: String) -> void:
+	ProfileManager.set_active(pid)
+	if _world != null:
+		_world.reload_for_active_profile()
+	if _author_input != null:
+		_author_input.text = ProfileManager.get_active_name()
+	_refresh_profile_buttons()
+	_refresh_custom_ptable_shelf()
+	if _menu_autosave_btn != null:
+		_menu_autosave_btn.visible = SaveManager.has_autosave()
+	_show_toast("Perfil cambiado a: %s" % ProfileManager.get_active_name())
+
+
 func _open_main_menu() -> void:
 	if _main_menu_overlay == null:
 		return
@@ -3222,8 +3501,11 @@ func _open_main_menu() -> void:
 			_world.toggle_pause()
 	if _menu_continue_btn != null:
 		_menu_continue_btn.visible = _has_started_session
+	if _menu_autosave_btn != null:
+		_menu_autosave_btn.visible = SaveManager.has_autosave()
 	if _menu_new_box != null:
 		_menu_new_box.visible = false
+	_refresh_profile_buttons()
 	for n in _hud_main_nodes:
 		n.visible = false
 	if _inspector_panel != null:
@@ -3242,3 +3524,600 @@ func _close_main_menu() -> void:
 	if _world != null and _world.is_paused and not _paused_before_menu:
 		_world.toggle_pause()
 	_paused_before_menu = false
+
+
+# ==============================================================================
+# CONFIRMACIÓN DE CAMBIOS SIN GUARDAR
+# ==============================================================================
+
+func _build_confirm_modal(root: Control) -> void:
+	_confirm_overlay = ColorRect.new()
+	_confirm_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_confirm_overlay.color = Color(0.02, 0.02, 0.05, 0.80)
+	_confirm_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_confirm_overlay.visible = false
+	root.add_child(_confirm_overlay)
+
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -230
+	panel.offset_right = 230
+	panel.offset_top = -105
+	panel.offset_bottom = 105
+	panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.11, 0.11, 0.18, 0.98), Color(1.0, 0.74, 0.30, 0.95)))
+	_confirm_overlay.add_child(panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	panel.add_child(vb)
+
+	var title := Label.new()
+	title.text = "⚠ Cambios sin guardar"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", Color(1.0, 0.82, 0.35, 1.0))
+	vb.add_child(title)
+
+	_confirm_label = Label.new()
+	_confirm_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_confirm_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_confirm_label.add_theme_font_size_override("font_size", 12)
+	vb.add_child(_confirm_label)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	vb.add_child(row)
+
+	var save_go := Button.new()
+	save_go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_go.text = "Guardar y seguir"
+	save_go.focus_mode = Control.FOCUS_NONE
+	save_go.add_theme_stylebox_override("normal", _make_accent_style(Color(0.14, 0.48, 0.30, 0.96), Color(0.35, 0.92, 0.56, 1.0)))
+	save_go.pressed.connect(func() -> void:
+		if _world != null:
+			_world.save_current_creation(_world.current_project_name, "", _world.current_author)
+			SaveManager.save_autosave(_world)
+		_confirm_overlay.visible = false
+		if _confirm_pending_action.is_valid(): _confirm_pending_action.call()
+	)
+	row.add_child(save_go)
+
+	var no_save := Button.new()
+	no_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	no_save.text = "Sin guardar"
+	no_save.focus_mode = Control.FOCUS_NONE
+	no_save.add_theme_stylebox_override("normal", _make_accent_style(Color(0.50, 0.18, 0.18, 0.95), Color(1.0, 0.44, 0.42, 0.95)))
+	no_save.pressed.connect(func() -> void:
+		_confirm_overlay.visible = false
+		if _confirm_pending_action.is_valid(): _confirm_pending_action.call()
+	)
+	row.add_child(no_save)
+
+	var cancel_b := Button.new()
+	cancel_b.text = "Cancelar"
+	cancel_b.focus_mode = Control.FOCUS_NONE
+	cancel_b.pressed.connect(func() -> void: _confirm_overlay.visible = false)
+	row.add_child(cancel_b)
+
+
+func _confirm_if_unsaved(message: String, action: Callable) -> void:
+	if _has_started_session and _world != null and _world.has_unsaved_changes:
+		_confirm_label.text = message
+		_confirm_pending_action = action
+		_confirm_overlay.visible = true
+	else:
+		action.call()
+
+
+# ==============================================================================
+# ENCICLOPEDIA / CÓDEX DE REACCIONES CIENTÍFICAS (24 REACCIONES)
+# ==============================================================================
+
+func _build_codex_modal(root: Control) -> void:
+	_codex_overlay = ColorRect.new()
+	_codex_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_codex_overlay.color = Color(0.03, 0.04, 0.07, 0.78)
+	_codex_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_codex_overlay.visible = false
+	root.add_child(_codex_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_codex_overlay.add_child(center)
+
+	var modal := PanelContainer.new()
+	modal.custom_minimum_size = Vector2(640, 540)
+	modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.09, 0.11, 0.18, 0.98), Color(0.52, 0.66, 1.0, 0.88)))
+	center.add_child(modal)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	modal.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+
+	var title := Label.new()
+	title.text = "📖 Enciclopedia de Reacciones Científicas"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", Color(0.68, 0.84, 1.0, 1.0))
+	hdr.add_child(title)
+
+	_codex_progress_lbl = Label.new()
+	_codex_progress_lbl.text = "0 / %d" % ReactionsCodex.DEFINITIONS.size()
+	_codex_progress_lbl.add_theme_font_size_override("font_size", 13)
+	_codex_progress_lbl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42, 1.0))
+	hdr.add_child(_codex_progress_lbl)
+
+	var close_b := Button.new()
+	close_b.text = "Cerrar [Esc]"
+	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.pressed.connect(func() -> void: _set_codex_open(false))
+	hdr.add_child(close_b)
+
+	vb.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(scroll)
+
+	_codex_list_vbox = VBoxContainer.new()
+	_codex_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_codex_list_vbox.add_theme_constant_override("separation", 6)
+	scroll.add_child(_codex_list_vbox)
+
+
+func _set_codex_open(open: bool) -> void:
+	if _codex_overlay == null: return
+	_codex_overlay.visible = open
+	if open: _refresh_codex_list()
+
+
+func _refresh_codex_list() -> void:
+	if _codex_list_vbox == null or _world == null: return
+	for ch in _codex_list_vbox.get_children(): ch.queue_free()
+	var disc: Dictionary = _world.codex_discovered
+	if _codex_progress_lbl != null:
+		_codex_progress_lbl.text = "%d / %d descubiertas" % [ReactionsCodex.count_discovered(disc), ReactionsCodex.DEFINITIONS.size()]
+	for def in ReactionsCodex.DEFINITIONS:
+		var cid: String = str(def["id"])
+		var found: bool = bool(disc.get(cid, false))
+		var card := PanelContainer.new()
+		var bg: Color = Color(0.12, 0.22, 0.20, 0.95) if found else Color(0.12, 0.13, 0.18, 0.92)
+		var bd: Color = Color(0.35, 0.90, 0.65, 0.85) if found else Color(0.28, 0.32, 0.42, 0.55)
+		card.add_theme_stylebox_override("panel", _make_panel_style(bg, bd))
+		_codex_list_vbox.add_child(card)
+
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 2)
+		card.add_child(cv)
+
+		var t := Label.new()
+		t.text = ("✅ " if found else "🔒 ") + str(def["title"])
+		t.add_theme_font_size_override("font_size", 13)
+		t.add_theme_color_override("font_color", Color(0.68, 1.0, 0.82, 1.0) if found else Color(0.84, 0.86, 0.92, 0.9))
+		cv.add_child(t)
+
+		var f := Label.new()
+		f.text = ("Fórmula: %s" % str(def["formula"])) if found else ("Pista: %s" % str(def["hint"]))
+		f.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		f.add_theme_font_size_override("font_size", 11)
+		f.add_theme_color_override("font_color", Color(0.96, 0.88, 0.55, 1.0) if found else Color(0.66, 0.72, 0.84, 0.9))
+		cv.add_child(f)
+
+
+func _on_codex_updated(discovered: Dictionary) -> void:
+	var cnt: int = ReactionsCodex.count_discovered(discovered)
+	var tot: int = ReactionsCodex.DEFINITIONS.size()
+	if _codex_btn_hud != null: _codex_btn_hud.text = "📖 Códex (%d/%d)" % [cnt, tot]
+	if _menu_codex_btn != null: _menu_codex_btn.text = "📖 Reacciones (%d/%d)" % [cnt, tot]
+	if _codex_overlay != null and _codex_overlay.visible: _refresh_codex_list()
+
+
+func _on_reaction_discovered(title: String, formula: String) -> void:
+	_show_toast("📖 ¡Reacción descubierta: %s (%s)!" % [title, formula])
+
+
+# ==============================================================================
+# MENÚ DE AJUSTES COMPLETOS
+# ==============================================================================
+
+func _build_settings_modal(root: Control) -> void:
+	_settings_overlay = ColorRect.new()
+	_settings_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_settings_overlay.color = Color(0.03, 0.04, 0.07, 0.78)
+	_settings_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_settings_overlay.visible = false
+	root.add_child(_settings_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_settings_overlay.add_child(center)
+
+	var modal := PanelContainer.new()
+	modal.custom_minimum_size = Vector2(520, 480)
+	modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.09, 0.11, 0.17, 0.98), Color(0.36, 0.76, 0.98, 0.90)))
+	center.add_child(modal)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	modal.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+	var title := Label.new()
+	title.text = "⚙ Ajustes del Juego"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0, 1.0))
+	hdr.add_child(title)
+	var close_b := Button.new()
+	close_b.text = "Cerrar [Esc]"
+	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.pressed.connect(func() -> void: _set_settings_open(false))
+	hdr.add_child(close_b)
+
+	vb.add_child(HSeparator.new())
+
+	_set_sound_cb = CheckButton.new()
+	_set_sound_cb.text = "Sonido y efectos de audio"
+	_set_sound_cb.focus_mode = Control.FOCUS_NONE
+	_set_sound_cb.button_pressed = bool(SettingsManager.get_val("sound_enabled", true))
+	_set_sound_cb.toggled.connect(func(v: bool) -> void:
+		SettingsManager.set_val("sound_enabled", v)
+		_apply_all_settings()
+	)
+	vb.add_child(_set_sound_cb)
+
+	_set_vol_lbl = Label.new()
+	_set_vol_lbl.text = "Volumen general: %d%%" % int(round(float(SettingsManager.get_val("master_volume", 0.85)) * 100.0))
+	vb.add_child(_set_vol_lbl)
+
+	_set_vol_slider = HSlider.new()
+	_set_vol_slider.min_value = 0.0; _set_vol_slider.max_value = 1.0; _set_vol_slider.step = 0.05
+	_set_vol_slider.value = float(SettingsManager.get_val("master_volume", 0.85))
+	_set_vol_slider.focus_mode = Control.FOCUS_NONE
+	_set_vol_slider.value_changed.connect(func(v: float) -> void:
+		SettingsManager.set_val("master_volume", v)
+		_set_vol_lbl.text = "Volumen general: %d%%" % int(round(v * 100.0))
+		_apply_all_settings()
+	)
+	vb.add_child(_set_vol_slider)
+
+	_set_bloom_cb = CheckButton.new()
+	_set_bloom_cb.text = "Brillo / Bloom cinematográfico (neón, estrellas y plasma)"
+	_set_bloom_cb.focus_mode = Control.FOCUS_NONE
+	_set_bloom_cb.button_pressed = bool(SettingsManager.get_val("bloom_enabled", true))
+	_set_bloom_cb.toggled.connect(func(v: bool) -> void:
+		SettingsManager.set_val("bloom_enabled", v)
+		_apply_all_settings()
+	)
+	vb.add_child(_set_bloom_cb)
+
+	var bl_lbl := Label.new()
+	bl_lbl.text = "Intensidad de Bloom:"
+	vb.add_child(bl_lbl)
+	_set_bloom_slider = HSlider.new()
+	_set_bloom_slider.min_value = 0.15; _set_bloom_slider.max_value = 1.2; _set_bloom_slider.step = 0.05
+	_set_bloom_slider.value = float(SettingsManager.get_val("bloom_intensity", 0.55))
+	_set_bloom_slider.focus_mode = Control.FOCUS_NONE
+	_set_bloom_slider.value_changed.connect(func(v: float) -> void:
+		SettingsManager.set_val("bloom_intensity", v)
+		_apply_all_settings()
+	)
+	vb.add_child(_set_bloom_slider)
+
+	_set_cam_lbl = Label.new()
+	_set_cam_lbl.text = "Sensibilidad de cámara: %.1fx" % float(SettingsManager.get_val("camera_sensitivity", 1.0))
+	vb.add_child(_set_cam_lbl)
+	_set_cam_slider = HSlider.new()
+	_set_cam_slider.min_value = 0.4; _set_cam_slider.max_value = 2.0; _set_cam_slider.step = 0.1
+	_set_cam_slider.value = float(SettingsManager.get_val("camera_sensitivity", 1.0))
+	_set_cam_slider.focus_mode = Control.FOCUS_NONE
+	_set_cam_slider.value_changed.connect(func(v: float) -> void:
+		SettingsManager.set_val("camera_sensitivity", v)
+		_set_cam_lbl.text = "Sensibilidad de cámara: %.1fx" % v
+		_apply_all_settings()
+	)
+	vb.add_child(_set_cam_slider)
+
+	var spd_row := HBoxContainer.new()
+	spd_row.add_theme_constant_override("separation", 8)
+	vb.add_child(spd_row)
+	var slbl := Label.new()
+	slbl.text = "Velocidad inicial:"
+	spd_row.add_child(slbl)
+	_set_speed_opt = OptionButton.new()
+	_set_speed_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_set_speed_opt.add_item("Lenta (0.25x)")
+	_set_speed_opt.add_item("Normal (1x)")
+	_set_speed_opt.add_item("Turbo (2x)")
+	var cur_s: float = float(SettingsManager.get_val("default_sim_speed", 1.0))
+	_set_speed_opt.select(0 if cur_s < 0.5 else (2 if cur_s > 1.5 else 1))
+	_set_speed_opt.item_selected.connect(func(idx: int) -> void:
+		var vals: Array[float] = [0.25, 1.0, 2.0]
+		SettingsManager.set_val("default_sim_speed", vals[idx])
+		if _world != null: _world.set_sim_speed(vals[idx])
+	)
+	spd_row.add_child(_set_speed_opt)
+
+	if not OS.has_feature("web"):
+		_set_fs_cb = CheckButton.new()
+		_set_fs_cb.text = "Pantalla completa [F11]"
+		_set_fs_cb.focus_mode = Control.FOCUS_NONE
+		_set_fs_cb.button_pressed = bool(SettingsManager.get_val("fullscreen", false))
+		_set_fs_cb.toggled.connect(func(v: bool) -> void:
+			SettingsManager.set_val("fullscreen", v)
+			SettingsManager.apply_fullscreen(v)
+		)
+		vb.add_child(_set_fs_cb)
+
+		_set_autoupd_cb = CheckButton.new()
+		_set_autoupd_cb.text = "Auto-actualizar al detectar nueva release en GitHub"
+		_set_autoupd_cb.focus_mode = Control.FOCUS_NONE
+		_set_autoupd_cb.button_pressed = _updater.auto_update_enabled if _updater != null else true
+		_set_autoupd_cb.toggled.connect(func(v: bool) -> void:
+			if _updater != null: _updater.set_auto_update(v)
+			if _about_auto_check != null: _about_auto_check.set_pressed_no_signal(v)
+		)
+		vb.add_child(_set_autoupd_cb)
+
+	_set_autosave_cb = CheckButton.new()
+	_set_autosave_cb.text = "Autoguardado de seguridad cada 90 segundos"
+	_set_autosave_cb.focus_mode = Control.FOCUS_NONE
+	_set_autosave_cb.button_pressed = bool(SettingsManager.get_val("autosave_enabled", true))
+	_set_autosave_cb.toggled.connect(func(v: bool) -> void:
+		SettingsManager.set_val("autosave_enabled", v)
+	)
+	vb.add_child(_set_autosave_cb)
+
+
+func _set_settings_open(open: bool) -> void:
+	if _settings_overlay != null: _settings_overlay.visible = open
+
+
+func _apply_all_settings() -> void:
+	if _world != null:
+		_world.apply_settings()
+	if _cam_rig != null:
+		_cam_rig.set_sensitivity_scale(float(SettingsManager.get_val("camera_sensitivity", 1.0)))
+	if not OS.has_feature("web") and DisplayServer.get_name() != "headless":
+		SettingsManager.apply_fullscreen(bool(SettingsManager.get_val("fullscreen", false)))
+
+
+# ==============================================================================
+# GUÍA VISUAL DE CONTROLES Y AYUDA RÁPIDA
+# ==============================================================================
+
+func _build_help_modal(root: Control) -> void:
+	_help_overlay = ColorRect.new()
+	_help_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_help_overlay.color = Color(0.03, 0.04, 0.07, 0.78)
+	_help_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_help_overlay.visible = false
+	root.add_child(_help_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_help_overlay.add_child(center)
+
+	var modal := PanelContainer.new()
+	modal.custom_minimum_size = Vector2(620, 520)
+	modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.09, 0.11, 0.17, 0.98), Color(0.45, 0.90, 0.75, 0.88)))
+	center.add_child(modal)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	modal.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+	var title := Label.new()
+	title.text = "❓ Controles y Guía Rápida (Edición Universo v1.0)"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", Color(0.48, 0.96, 0.80, 1.0))
+	hdr.add_child(title)
+	var close_b := Button.new()
+	close_b.text = "Cerrar [Esc]"
+	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.pressed.connect(func() -> void: _set_help_open(false))
+	hdr.add_child(close_b)
+
+	vb.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(scroll)
+
+	var txt := Label.new()
+	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	txt.add_theme_font_size_override("font_size", 12)
+	txt.text = """🖱️ RATÓN Y CÁMARA:
+• Clic Izquierdo: Pintar elemento / activar herramienta.
+• Clic Derecho + Arrastrar: Girar cámara orbital (o mirar en Modo Volar).
+• Rueda del ratón: Acercar / alejar zoom.
+• Tab: Alternar Modo Volar por Dentro (WASD + Q/E).
+
+⌨️ ATAJOS PRINCIPALES:
+• Espacio: Pausar / Reanudar simulación.
+• F2: Reiniciar escena al punto inicial  •  Ctrl+Z: Deshacer.
+• F3: Activar / Desactivar reacciones químicas y térmicas.
+• F4: Abrir Tabla Periódica completa (118 elementos + partículas privadas).
+• F9: Modo Foto limpio  •  F11: Pantalla completa  •  Esc: Menú principal.
+• M: Cambiar modo Superficie / Grifo aéreo (Q/E ajusta altura).
+• F: Cambiar forma de pincel  •  Y: Bloquear cursor en plano Y.
+• L: Modo Día / Noche  •  H: Vista Térmica Infrarroja.
+
+🔧 INTERACCIÓN ESPECIAL (Shift + Clic Izquierdo):
+• Interruptor: Encender / Apagar.
+• Motor Rotatorio: Cambiar eje de giro (X/Y/Z ↻ o ↺). ¡Conéctalo a una Batería!
+• Propulsor 3D: Cambiar dirección del empuje (+X/-X/+Y/-Y/+Z/-Z).
+• Láser / Cañón / Espejo / Bomba Gravedad / Imán / Nota Musical: Girar o cambiar modo.
+• Agujero Negro / Anti-Agujero Negro: Subir nivel manualmente.
+
+⚛️ SECRETOS DE LA EDICIÓN UNIVERSO v1.0:
+• Modo Anti-: Actívalo en la paleta o en F4 para pintar ANTIMATERIA de cualquier elemento. Al tocar materia normal → ¡aniquilación E = mc²!
+• Anti-Agujero Negro: Se come elementos y al explotar escupe su ANTIELEMENTO del mismo Z (ej. H-1 → Anti-H-1).
+• Estrella + Supernova: Alimenta un Núcleo Estelar con Hidrógeno (H-1) para fusionarlo en Helio (He-2). ¡Cuando se quede sin combustible colapsará en Supernova y nacerá un Agujero Negro!
+• Tokamak de Plasma: Calienta gases por encima de 2000 °C para crear Plasma, atrápalo con Imanes y genera electricidad en Metal cercano.
+• Planeta 360°: Pon un Núcleo Planeta en Gravedad 0G y rodea de arena/agua para crear un planeta flotante."""
+	scroll.add_child(txt)
+
+
+func _set_help_open(open: bool) -> void:
+	if _help_overlay != null: _help_overlay.visible = open
+
+
+# ==============================================================================
+# GRABADOR TIMELAPSE 3D (SIEMPRE CON PERMISO EXPLÍCITO DEL JUGADOR)
+# ==============================================================================
+
+func _build_timelapse_ui(root: Control) -> void:
+	# 1. Diálogo de permiso explícito antes de grabar
+	_timelapse_perm_overlay = ColorRect.new()
+	_timelapse_perm_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_timelapse_perm_overlay.color = Color(0.02, 0.02, 0.05, 0.80)
+	_timelapse_perm_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_timelapse_perm_overlay.visible = false
+	root.add_child(_timelapse_perm_overlay)
+
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -255
+	panel.offset_right = 255
+	panel.offset_top = -125
+	panel.offset_bottom = 125
+	panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.10, 0.11, 0.18, 0.98), Color(1.0, 0.36, 0.48, 0.95)))
+	_timelapse_perm_overlay.add_child(panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	panel.add_child(vb)
+
+	var hdr := Label.new()
+	hdr.text = "🎥 Permiso para grabar Timelapse 3D"
+	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hdr.add_theme_font_size_override("font_size", 15)
+	hdr.add_theme_color_override("font_color", Color(1.0, 0.56, 0.62, 1.0))
+	vb.add_child(hdr)
+
+	var body := Label.new()
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.add_theme_font_size_override("font_size", 12)
+	var dest_info: String = "las carpetas locales user://timelapses/ de este ordenador (máx. 180 fotos PNG y GIF si Python/PIL está disponible)." if not OS.has_feature("web") else "tu navegador para descargar la secuencia de capturas."
+	body.text = "¿Das permiso para capturar fotos de la pantalla del juego cada 0.3 segundos?\nLas capturas son privadas y se guardarán únicamente en %s\nPodrás detener la grabación en cualquier momento." % dest_info
+	vb.add_child(body)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	vb.add_child(row)
+
+	var ok_b := Button.new()
+	ok_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ok_b.text = "✅ Sí, doy permiso y empezar a grabar"
+	ok_b.focus_mode = Control.FOCUS_NONE
+	ok_b.add_theme_stylebox_override("normal", _make_accent_style(Color(0.56, 0.14, 0.22, 0.96), Color(1.0, 0.42, 0.52, 1.0)))
+	ok_b.pressed.connect(func() -> void:
+		_timelapse_perm_overlay.visible = false
+		_start_timelapse_recording()
+	)
+	row.add_child(ok_b)
+
+	var no_b := Button.new()
+	no_b.text = "Cancelar"
+	no_b.focus_mode = Control.FOCUS_NONE
+	no_b.pressed.connect(func() -> void: _timelapse_perm_overlay.visible = false)
+	row.add_child(no_b)
+
+	# 2. Barra flotante REC mientras está grabando
+	_timelapse_bar = PanelContainer.new()
+	_timelapse_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_timelapse_bar.offset_left = -165
+	_timelapse_bar.offset_right = 165
+	_timelapse_bar.offset_top = 84
+	_timelapse_bar.offset_bottom = 118
+	_timelapse_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.36, 0.08, 0.12, 0.94), Color(1.0, 0.35, 0.42, 0.95)))
+	_timelapse_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	_timelapse_bar.visible = false
+	root.add_child(_timelapse_bar)
+
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	_timelapse_bar.add_child(hb)
+
+	_timelapse_bar_lbl = Label.new()
+	_timelapse_bar_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_timelapse_bar_lbl.text = "● REC Timelapse: 0 fotos"
+	_timelapse_bar_lbl.add_theme_font_size_override("font_size", 11)
+	_timelapse_bar_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.88, 1.0))
+	hb.add_child(_timelapse_bar_lbl)
+
+	var stop_b := Button.new()
+	stop_b.text = "⏹ Detener"
+	stop_b.add_theme_font_size_override("font_size", 10)
+	stop_b.focus_mode = Control.FOCUS_NONE
+	stop_b.pressed.connect(_stop_timelapse_recording)
+	hb.add_child(stop_b)
+
+
+func _on_timelapse_btn_pressed() -> void:
+	if _timelapse_recording:
+		_stop_timelapse_recording()
+	elif _timelapse_perm_overlay != null:
+		_timelapse_perm_overlay.visible = true
+
+
+func _start_timelapse_recording() -> void:
+	_timelapse_frames = 0
+	_timelapse_timer = 0.0
+	_timelapse_session_name = "tl_%d" % Time.get_unix_time_from_system()
+	if not OS.has_feature("web"):
+		_timelapse_dir = "user://timelapses/" + _timelapse_session_name
+		DirAccess.make_dir_recursive_absolute(_timelapse_dir)
+	_timelapse_recording = true
+	if _timelapse_bar != null: _timelapse_bar.visible = true
+	if _timelapse_bar_lbl != null: _timelapse_bar_lbl.text = "● REC Timelapse: 0 fotos"
+	if _timelapse_btn != null:
+		_timelapse_btn.text = "⏹ Parar REC"
+		_style_active_btn(_timelapse_btn, true, Color(1.0, 0.35, 0.42, 1.0))
+	_show_toast("🎥 Grabando Timelapse 3D...")
+
+
+func _capture_timelapse_frame() -> void:
+	if _timelapse_frames >= 180:
+		_stop_timelapse_recording()
+		return
+	var tex: Texture2D = get_viewport().get_texture()
+	if tex == null: return
+	var img: Image = tex.get_image()
+	if img == null or img.is_empty(): return
+	if img.get_width() > 960:
+		var nh: int = maxi(1, int(round(float(img.get_height()) * 960.0 / float(img.get_width()))))
+		img.resize(960, nh, Image.INTERPOLATE_BILINEAR)
+	_timelapse_frames += 1
+	if not OS.has_feature("web"):
+		img.save_png("%s/frame_%04d.png" % [_timelapse_dir, _timelapse_frames])
+	if _timelapse_bar_lbl != null:
+		_timelapse_bar_lbl.text = "● REC Timelapse: %d fotos" % _timelapse_frames
+
+
+func _stop_timelapse_recording() -> void:
+	_timelapse_recording = false
+	if _timelapse_bar != null: _timelapse_bar.visible = false
+	if _timelapse_btn != null:
+		_timelapse_btn.text = "🎥 Timelapse"
+		_style_active_btn(_timelapse_btn, false)
+	if OS.has_feature("web"):
+		_download_screenshot_png()
+		_show_toast("Timelapse web finalizado (%d fotogramas)" % _timelapse_frames)
+	else:
+		var abs_dir: String = ProjectSettings.globalize_path(_timelapse_dir)
+		if _timelapse_frames >= 2 and OS.get_name() == "Linux":
+			# Intento opcional de compilar GIF animado en segundo plano si PIL existe
+			var py_cmd: String = "import glob, sys; from PIL import Image; fs=sorted(glob.glob(sys.argv[1]+'/*.png')); imgs=[Image.open(f) for f in fs]; imgs[0].save(sys.argv[1]+'/timelapse.gif', save_all=True, append_images=imgs[1:], duration=120, loop=0)"
+			OS.create_process("python3", PackedStringArray(["-c", py_cmd, abs_dir]))
+		_show_toast("🎥 Timelapse guardado (%d fotos) en %s" % [_timelapse_frames, _timelapse_dir])

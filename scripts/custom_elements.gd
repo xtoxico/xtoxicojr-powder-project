@@ -22,14 +22,20 @@ static var _items: Dictionary = {}
 static var _loaded: bool = false
 
 
+static func reload_for_profile() -> void:
+	_loaded = false
+	ensure_loaded()
+
+
 static func ensure_loaded() -> void:
 	if _loaded:
 		return
 	_loaded = true
 	_items.clear()
-	if not FileAccess.file_exists(SAVE_PATH):
+	var path: String = ProfileManager.get_profile_file("custom_elements")
+	if not FileAccess.file_exists(path):
 		return
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return
 	var parsed: Variant = JSON.parse_string(f.get_as_text())
@@ -79,7 +85,8 @@ static func save_all() -> void:
 	var out: Dictionary = {}
 	for z in _items.keys():
 		out[str(z)] = _items[z]
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var path: String = ProfileManager.get_profile_file("custom_elements")
+	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(out, "\t"))
 		f.close()
